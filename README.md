@@ -113,6 +113,15 @@ cargo clippy --all-targets -- -D warnings
 cargo build --release && ./scripts/smoke.sh   # live end-to-end test, needs network access
 ```
 
+The same checks run before each commit if you install the Git hook:
+
+```sh
+prek install
+```
+
+The hook definitions are in `.pre-commit-config.yaml`, which `prek` reads as
+is. They use the local Cargo toolchain and run only when a Rust file is staged.
+
 `scripts/smoke.sh` downloads from real GitHub releases into a temporary
 directory and does not touch your real `~/.eget.installed.toml`.
 
