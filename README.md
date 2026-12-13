@@ -26,7 +26,7 @@ eget-rs --tui
   with the original.
 - `--source` and `--download-all` are **not supported**. Either one exits with
   code 2 and an explanatory message.
-- Version `0.1.0`. Interfaces and behavior may still change.
+- Version `0.1.1-dev`. Interfaces and behavior may still change.
 
 ## Features
 
