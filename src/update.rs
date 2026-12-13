@@ -71,6 +71,9 @@ pub fn options_from_table(t: &toml::Table) -> Options {
     if let Some(v) = t.get("disable_ssl").and_then(|v| v.as_bool()) {
         o.disable_ssl = v;
     }
+    if let Some(v) = t.get("verify_key").and_then(|v| v.as_str()) {
+        o.verify_key = v.to_string();
+    }
     if let Some(v) = t.get("hash").and_then(|v| v.as_bool()) {
         o.hash = v;
     }

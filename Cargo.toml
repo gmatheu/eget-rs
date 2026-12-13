@@ -24,6 +24,8 @@ zip = { version = "9.9", default-features = false, features = ["deflate", "bzip2
 ratatui = "0.30"
 crossterm = "0.29"
 nucleo-matcher = "0.3"
+minisign-verify = "0.3.2"
 
 [dev-dependencies]
+minisign = "0.11.0"
 tempfile = "3"

@@ -43,6 +43,7 @@ pub struct ConfigGlobal {
     pub system: Option<String>,
     pub target: Option<String>,
     pub upgrade_only: Option<bool>,
+    pub verify_key: Option<String>,
 }
 
 /// A per-repository section.
@@ -61,6 +62,7 @@ pub struct ConfigRepository {
     pub tag: Option<String>,
     pub target: Option<String>,
     pub upgrade_only: Option<bool>,
+    pub verify_key: Option<String>,
     #[serde(rename = "verify_sha256")]
     pub verify: Option<String>,
     pub disable_ssl: Option<bool>,
@@ -120,6 +122,7 @@ pub struct Options {
     pub hash: bool,
     pub verify: String,
     pub disable_ssl: bool,
+    pub verify_key: String,
 }
 
 /// CLI overrides; `None` means "not provided on the command line".
@@ -139,6 +142,7 @@ pub struct CliOptions {
     pub hash: Option<bool>,
     pub verify: Option<String>,
     pub disable_ssl: Option<bool>,
+    pub verify_key: Option<String>,
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -380,6 +384,12 @@ pub fn effective_options(config: &Config, cli: &CliOptions, project: &str) -> Op
             proj.and_then(|p| p.disable_ssl),
             None,
             false,
+        ),
+        verify_key: coalesce(
+            &cli.verify_key,
+            proj.and_then(|p| p.verify_key.clone()),
+            config.global.verify_key.clone(),
+            String::new(),
         ),
     }
 }

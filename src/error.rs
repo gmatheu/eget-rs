@@ -47,6 +47,8 @@ pub enum Error {
     Github(GithubError),
     /// A SHA-256 checksum mismatch (verify.go Sha256Error).
     Sha256Mismatch { expected: Vec<u8>, got: Vec<u8> },
+    /// A signature check against a pinned public key failed.
+    Signature(String),
     /// A generic message error. Its `Display` is the message verbatim.
     Msg(String),
     /// An I/O error.
@@ -74,6 +76,7 @@ impl fmt::Display for Error {
                 )
             }
             Error::Msg(m) => write!(f, "{}", m),
+            Error::Signature(m) => write!(f, "{}", m),
             Error::Io(e) => write!(f, "{}", e),
             Error::Http(e) => write!(f, "{}", e),
         }

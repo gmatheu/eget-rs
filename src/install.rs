@@ -12,14 +12,14 @@ use crate::config::{
 use crate::detect::{
     new_system_detector, AllDetector, Detector, DetectorChain, SingleAssetDetector,
 };
-use crate::error::{msg, Result};
+use crate::error::{msg, Error, Result};
 use crate::extract::{self, BinaryChooser, Chooser, ExtractedFile, GlobChooser};
 use crate::find::{DirectAssetFinder, Finder, GithubAssetFinder};
 use crate::http::Client;
 use crate::target::{
     is_github_url, is_local_file, is_url, normalize_repo_name, replace_tag_in_url,
 };
-use crate::verify::{checksum_asset, pick_verifier, Verifier};
+use crate::verify::{checksum_asset, pick_verifier, signed_verifier, Verifier};
 
 /// Interactive selection callback: given choices, return the chosen 0-based index.
 pub type Selector<'a> = &'a mut dyn FnMut(&[String]) -> Result<usize>;
@@ -153,6 +153,9 @@ fn extract_options_map(opts: &Options) -> toml::Table {
     }
     if opts.disable_ssl {
         t.insert("disable_ssl".into(), toml::Value::Boolean(true));
+    }
+    if !opts.verify_key.is_empty() {
+        t.insert("verify_key".into(), s(&opts.verify_key));
     }
     t
 }
@@ -438,11 +441,36 @@ pub fn install(target: &str, opts: &Options, select: Selector) -> Result<Install
         .download(&url, &mut buf, opts.quiet)
         .map_err(|e| msg(format!("{} (URL: {})", e, url)))?;
 
-    // 4. Verify.
+    // 4. Verify. A pinned public key must see a valid minisign signature
+    // before any other check runs.
     let sum_asset = checksum_asset(&url, &assets);
-    let verifier: Box<dyn Verifier> =
-        pick_verifier(&opts.verify, sum_asset.as_deref(), opts.hash, &client)?;
-    verifier.verify(&buf)?;
+    let mut signature_name = None;
+    let verifier: Box<dyn Verifier> = if opts.verify_key.is_empty() {
+        pick_verifier(&opts.verify, sum_asset.as_deref(), opts.hash, &client)?
+    } else {
+        let signed = signed_verifier(
+            &opts.verify_key,
+            &url,
+            sum_asset.as_deref(),
+            &assets,
+            &opts.verify,
+            opts.hash,
+            &client,
+        )
+        .map_err(|e| Error::Signature(e.to_string()))?;
+        signature_name = Some(signed.signature_name);
+        signed.verifier
+    };
+    verifier.verify(&buf).map_err(|e| {
+        if signature_name.is_some() {
+            Error::Signature(e.to_string())
+        } else {
+            e
+        }
+    })?;
+    if let Some(name) = signature_name {
+        eprintln!("Signature verified with {}", name);
+    }
     if opts.verify.is_empty() && sum_asset.is_some() {
         eprintln!(
             "Checksum verified with {}",

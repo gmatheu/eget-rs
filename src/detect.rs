@@ -195,7 +195,7 @@ impl Detector for SystemDetector {
         let mut candidates: Vec<String> = Vec::new();
         let mut all: Vec<String> = Vec::new();
         for a in assets {
-            if a.ends_with(".sha256") || a.ends_with(".sha256sum") {
+            if a.ends_with(".sha256") || a.ends_with(".sha256sum") || a.ends_with(".minisig") {
                 continue;
             }
             let (os_m, extra) = self.os.matches(a);
