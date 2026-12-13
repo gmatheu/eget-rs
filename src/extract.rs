@@ -79,7 +79,11 @@ impl ExtractedFile {
                 match resolved {
                     Some(t) if t.starts_with(&root) => links.push((
                         newname,
-                        if *sym { PathBuf::from(target.clone()) } else { t },
+                        if *sym {
+                            PathBuf::from(target.clone())
+                        } else {
+                            t
+                        },
                         *sym,
                     )),
                     _ => return Err(unsafe_link(target)),
@@ -760,10 +764,7 @@ mod tests {
     }
 
     /// Extract the `dist` directory from `entries` and materialize it at `to`.
-    fn write_dist(
-        entries: &[(&str, tar::EntryType, u32, &[u8], &str)],
-        to: &Path,
-    ) -> Result<()> {
+    fn write_dist(entries: &[(&str, tar::EntryType, u32, &[u8], &str)], to: &Path) -> Result<()> {
         let data = tar_entries(entries);
         let chooser = GlobChooser::new("*").unwrap();
         let (single, _, err) = extract(&data, "x.tar", "tool", &chooser, false);
@@ -813,7 +814,13 @@ mod tests {
         let dist = [("dist", Directory, 0o755, b"".as_slice(), "")];
         let climbing = [
             dist[0],
-            ("dist/sub/../../marker", Regular, 0o644, b"pwned".as_slice(), ""),
+            (
+                "dist/sub/../../marker",
+                Regular,
+                0o644,
+                b"pwned".as_slice(),
+                "",
+            ),
         ];
         let absolute_symlink = [
             dist[0],
@@ -821,7 +828,13 @@ mod tests {
         ];
         let relative_symlink = [
             dist[0],
-            ("dist/link", Symlink, 0o777, b"".as_slice(), "../../etc/passwd"),
+            (
+                "dist/link",
+                Symlink,
+                0o777,
+                b"".as_slice(),
+                "../../etc/passwd",
+            ),
         ];
         let hard_link = [
             dist[0],

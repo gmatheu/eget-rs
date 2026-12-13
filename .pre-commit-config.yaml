@@ -2,19 +2,27 @@
 # Install once (prek reads this file as is):
 #   prek install
 # Run on all files: prek run --all-files
+#
+# `fmt` and `clippy` rewrite files instead of only reporting. When a hook
+# rewrites a file, the commit is rejected: review the changes with `git diff`,
+# `git add` them, and commit again. The second run then passes the checks.
+# `test` and `build` cannot fix anything; they only report.
+#
+# By default prek stashes unstaged changes before running, so fixes are applied
+# to the staged content only. Anything left unstaged is restored afterwards.
 repos:
   - repo: local
     hooks:
       - id: fmt
         name: cargo fmt
-        entry: cargo fmt -- --check
+        entry: cargo fmt
         language: system
         pass_filenames: false
         types: [rust]
 
       - id: clippy
         name: cargo clippy
-        entry: cargo clippy --all-targets -- -D warnings
+        entry: cargo clippy --fix --allow-dirty --allow-staged --all-targets -- -D warnings
         language: system
         pass_filenames: false
         types: [rust]

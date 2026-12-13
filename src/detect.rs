@@ -243,7 +243,11 @@ impl Detector for SystemDetector {
 /// The host platform as a Go-style `os/arch` descriptor (e.g. `"linux/amd64"`),
 /// the default when no `--system` is given.
 pub fn host_system() -> String {
-    format!("{}/{}", go_os(std::env::consts::OS), go_arch(std::env::consts::ARCH))
+    format!(
+        "{}/{}",
+        go_os(std::env::consts::OS),
+        go_arch(std::env::consts::ARCH)
+    )
 }
 
 fn go_os(os: &str) -> &str {
@@ -417,7 +421,14 @@ mod tests {
         assert_eq!(go_arch("x86_64"), "amd64");
         assert_eq!(go_arch("aarch64"), "arm64");
         assert_eq!(go_arch("x86"), "386");
-        assert_eq!(host_system(), format!("{}/{}", go_os(std::env::consts::OS), go_arch(std::env::consts::ARCH)));
+        assert_eq!(
+            host_system(),
+            format!(
+                "{}/{}",
+                go_os(std::env::consts::OS),
+                go_arch(std::env::consts::ARCH)
+            )
+        );
         let host = host_system();
         let (os, arch) = host.split_once('/').unwrap();
         new_system_detector(os, arch).expect("host system must be a supported target");
