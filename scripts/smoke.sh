@@ -30,9 +30,12 @@ trap cleanup EXIT
 
 # Isolate state: installs land in $SCRATCH and record to $SCRATCH/.eget.installed.toml
 # so the user's real ~/.eget.installed.toml is untouched. EGET_BIN empty -> cwd.
+# EGET_CONFIG points at a file that does not exist, so a real ~/.eget.toml or
+# EGET_CONFIG of the caller (with its upgrade_only, asset_filters, ...) is not read.
 export HOME="$SCRATCH"
 export XDG_CONFIG_HOME="$SCRATCH/.config"
 export EGET_BIN=""
+export EGET_CONFIG="$SCRATCH/no-such-config.toml"
 cd "$SCRATCH"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -74,6 +77,16 @@ echo "== upgrade-all --dry-run =="
 UP_OUT="$("$BIN" --upgrade-all --dry-run 2>/dev/null)"
 echo "$UP_OUT" | grep -q "Dry run" || fail "expected a 'Dry run' report"
 echo "ok: dry-run report produced"
+
+echo "== several matching assets without a terminal =="
+# uv ships a gnu and a musl build for linux/amd64, so one has to be chosen.
+# stdin is closed: the install must stop and say how to choose.
+if "$BIN" --system linux/amd64 astral-sh/uv </dev/null >uv.log 2>&1; then
+  fail "expected a non-zero exit when several assets match and stdin is not a terminal"
+fi
+grep -q -- "--asset <FILTER>" uv.log || fail "expected the error to suggest --asset: $(cat uv.log)"
+grep -q "linux-musl" uv.log || fail "expected the error to list the candidates: $(cat uv.log)"
+echo "ok: stops with a message that names the candidates"
 
 echo
 echo "ALL TESTS PASS"

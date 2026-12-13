@@ -8,3 +8,4 @@ This directory contains specifications of features and improvements implemented 
 | 2026-12-13 | CI and release workflows | [20261213_2145-ci_and_release_workflows.md](./20261213_2145-ci_and_release_workflows.md) |
 | 2026-12-13 | One API request per upgrade check | [20261213_2235-one_api_request_per_upgrade_check.md](./20261213_2235-one_api_request_per_upgrade_check.md) |
 | 2026-12-13 | Minisign signature verification | [20261213_2230-minisign_signature_verification.md](./20261213_2230-minisign_signature_verification.md) |
+| 2026-12-13 | Clear error when a selection needs a terminal | [20261213_2245-clear_error_without_a_terminal.md](./20261213_2245-clear_error_without_a_terminal.md) |

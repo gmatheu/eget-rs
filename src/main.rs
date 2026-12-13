@@ -1,11 +1,15 @@
 //! eget-rs command-line entry point (flat flag style, mirrors `eget`).
 
+use std::io::IsTerminal;
+
 use clap::Parser;
 
 use eget_rs::config::{effective_options, load_config, CliOptions};
 use eget_rs::error::{Error, Result};
 use eget_rs::http::{format_rate_limit, Client};
-use eget_rs::install::{install, list_installed, remove_installed, render_installed};
+use eget_rs::install::{
+    install, list_installed, no_terminal_error, remove_installed, render_installed,
+};
 use eget_rs::tui::tui_menu;
 use eget_rs::update::{check_github_token_status, render_upgrade_results, upgrade_all};
 
@@ -126,6 +130,9 @@ fn fatal(e: impl std::fmt::Display) -> ! {
 
 /// Port of `eget.go:userSelect`: prompt on stderr, return the 0-based index.
 fn user_select(choices: &[String]) -> Result<usize> {
+    if !std::io::stdin().is_terminal() {
+        return Err(no_terminal_error(choices));
+    }
     for (i, c) in choices.iter().enumerate() {
         eprintln!("({}) {}", i + 1, c);
     }

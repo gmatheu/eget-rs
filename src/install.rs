@@ -24,6 +24,15 @@ use crate::verify::{checksum_asset, pick_verifier, signed_verifier, Verifier};
 /// Interactive selection callback: given choices, return the chosen 0-based index.
 pub type Selector<'a> = &'a mut dyn FnMut(&[String]) -> Result<usize>;
 
+/// The error for a selection that needs an answer and no terminal is
+/// attached to read it from.
+pub fn no_terminal_error(choices: &[String]) -> Error {
+    msg(format!(
+        "cannot ask which file to use because standard input is not a terminal; choose one with --asset <FILTER>. Candidates: {}",
+        choices.join(", ")
+    ))
+}
+
 /// The result of a successful install.
 pub struct InstallOutcome {
     pub url: String,
