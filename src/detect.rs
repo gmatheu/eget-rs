@@ -72,7 +72,7 @@ static RE_OS_SOLARIS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(solar
 static RE_OS_PLAN9: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(plan9)").unwrap());
 
 static RE_ARCH_AMD64: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(x64|amd64|x86(-|_)?64)").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)(x64|amd64|x86(-|_)?64|linux64|win64)").unwrap());
 static RE_ARCH_386: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(x32|amd32|x86(-|_)?32|i?386)").unwrap());
 static RE_ARCH_ARM: LazyLock<Regex> =
@@ -195,14 +195,15 @@ impl Detector for SystemDetector {
         let mut candidates: Vec<String> = Vec::new();
         let mut all: Vec<String> = Vec::new();
         for a in assets {
-            if a.ends_with(".sha256") || a.ends_with(".sha256sum") || a.ends_with(".minisig") {
+            if !is_installable(a) {
                 continue;
             }
             let (os_m, extra) = self.os.matches(a);
-            if extra {
+            let arch_m = self.arch.matches(a);
+            // A priority file still has to be built for this architecture.
+            if extra && arch_m {
                 priority.push(a.clone());
             }
-            let arch_m = self.arch.matches(a);
             if os_m && arch_m {
                 matches.push(a.clone());
             }
@@ -264,6 +265,35 @@ fn go_arch(arch: &str) -> &str {
         "aarch64" => "arm64",
         other => other,
     }
+}
+
+/// False for files that accompany a release but are never the file to
+/// install: checksums, signatures, attestations, and packages for a system
+/// package manager, which `eget-rs` cannot extract.
+fn is_installable(name: &str) -> bool {
+    const NOT_INSTALLABLE: [&str; 19] = [
+        ".sha256",
+        ".sha256sum",
+        ".sha512",
+        ".sha",
+        ".minisig",
+        ".sig",
+        ".asc",
+        ".pem",
+        ".b3",
+        ".proof",
+        ".json",
+        ".deb",
+        ".rpm",
+        ".apk",
+        ".msi",
+        ".pkg",
+        ".shasum",
+        ".txt",
+        ".bsdiff",
+    ];
+    let lower = name.to_ascii_lowercase();
+    !NOT_INSTALLABLE.iter().any(|s| lower.ends_with(s))
 }
 
 /// Matches every asset; a single asset is a direct match.
@@ -378,6 +408,60 @@ mod tests {
         let d = new_system_detector("linux", "amd64").unwrap();
         let (direct, cands, err) = d.detect(&assets());
         assert_eq!(direct.as_deref(), Some("fzf-0.44.0-linux_amd64.tar.gz"));
+        assert!(cands.is_empty());
+        assert!(err.is_none());
+    }
+
+    #[test]
+    fn sidecar_files_are_not_candidates() {
+        // Asset names of the k9s and minio/mc releases.
+        let names = [
+            "k9s_Linux_amd64.tar.gz",
+            "k9s_Linux_amd64.tar.gz.sbom.json",
+            "k9s_linux_amd64.apk",
+            "k9s_linux_amd64.deb",
+            "k9s_linux_amd64.rpm",
+            "mc.linux-amd64.RELEASE.2025-08-13T08-35-41Z.shasum",
+        ];
+        let assets: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        let d = new_system_detector("linux", "amd64").unwrap();
+        let (direct, cands, err) = d.detect(&assets);
+        assert_eq!(direct.as_deref(), Some("k9s_Linux_amd64.tar.gz"));
+        assert!(cands.is_empty());
+        assert!(err.is_none());
+    }
+
+    #[test]
+    fn win64_and_linux64_name_the_64_bit_x86_architecture() {
+        // Asset names of the protobuf, neovim, and micro releases.
+        let names = [
+            "protoc-37.0-win32.zip",
+            "protoc-37.0-win64.zip",
+            "nvim-win64.msi",
+            "nvim-win64.zip",
+        ];
+        let assets: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        let d = new_system_detector("windows", "amd64").unwrap();
+        let (direct, _, _) = d.detect(&assets[..2]);
+        assert_eq!(direct.as_deref(), Some("protoc-37.0-win64.zip"));
+        let (direct, _, _) = d.detect(&assets[2..]);
+        assert_eq!(direct.as_deref(), Some("nvim-win64.zip"));
+
+        let names = ["micro-2.0.15-linux64.tar.gz", "micro-2.0.15-osx.tar.gz"];
+        let assets: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        let d = new_system_detector("linux", "amd64").unwrap();
+        let (direct, _, _) = d.detect(&assets);
+        assert_eq!(direct.as_deref(), Some("micro-2.0.15-linux64.tar.gz"));
+    }
+
+    #[test]
+    fn priority_file_must_match_the_architecture() {
+        // Asset names of the neovim release.
+        let names = ["nvim-linux-arm64.appimage", "nvim-linux-x86_64.appimage"];
+        let assets: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        let d = new_system_detector("linux", "amd64").unwrap();
+        let (direct, cands, err) = d.detect(&assets);
+        assert_eq!(direct.as_deref(), Some("nvim-linux-x86_64.appimage"));
         assert!(cands.is_empty());
         assert!(err.is_none());
     }
