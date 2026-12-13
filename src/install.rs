@@ -335,6 +335,8 @@ pub fn install(target: &str, opts: &Options, select: Selector) -> Result<Install
     // 2. Detect the asset URL.
     let system = if direct {
         "all".to_string()
+    } else if opts.system.is_empty() {
+        crate::detect::host_system()
     } else {
         opts.system.clone()
     };

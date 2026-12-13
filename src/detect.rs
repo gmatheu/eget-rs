@@ -240,6 +240,28 @@ impl Detector for SystemDetector {
     }
 }
 
+/// The host platform as a Go-style `os/arch` descriptor (e.g. `"linux/amd64"`),
+/// the default when no `--system` is given.
+pub fn host_system() -> String {
+    format!("{}/{}", go_os(std::env::consts::OS), go_arch(std::env::consts::ARCH))
+}
+
+fn go_os(os: &str) -> &str {
+    match os {
+        "macos" => "darwin",
+        other => other,
+    }
+}
+
+fn go_arch(arch: &str) -> &str {
+    match arch {
+        "x86_64" => "amd64",
+        "x86" => "386",
+        "aarch64" => "arm64",
+        other => other,
+    }
+}
+
 /// Matches every asset; a single asset is a direct match.
 pub struct AllDetector;
 
@@ -387,5 +409,17 @@ mod tests {
     fn unsupported_os_and_arch() {
         assert!(new_system_detector("bogus", "amd64").is_err());
         assert!(new_system_detector("linux", "bogus").is_err());
+    }
+
+    #[test]
+    fn host_system_uses_go_names() {
+        assert_eq!(go_os("macos"), "darwin");
+        assert_eq!(go_arch("x86_64"), "amd64");
+        assert_eq!(go_arch("aarch64"), "arm64");
+        assert_eq!(go_arch("x86"), "386");
+        assert_eq!(host_system(), format!("{}/{}", go_os(std::env::consts::OS), go_arch(std::env::consts::ARCH)));
+        let host = host_system();
+        let (os, arch) = host.split_once('/').unwrap();
+        new_system_detector(os, arch).expect("host system must be a supported target");
     }
 }
