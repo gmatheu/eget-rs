@@ -122,5 +122,5 @@ It lists the places where this port deliberately differs from the Go tool.
 
 ## License
 
-This repository does not include a license file yet. The original `eget` is
-MIT licensed; see <https://github.com/zyedidia/eget>.
+This project is licensed under the [MIT License](LICENSE). The original
+`eget` is MIT licensed as well; see <https://github.com/zyedidia/eget>.
