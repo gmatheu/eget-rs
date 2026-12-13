@@ -10,3 +10,4 @@ This directory contains specifications of features and improvements implemented 
 | 2026-12-13 | Minisign signature verification | [20261213_2230-minisign_signature_verification.md](./20261213_2230-minisign_signature_verification.md) |
 | 2026-12-13 | Clear error when a selection needs a terminal | [20261213_2245-clear_error_without_a_terminal.md](./20261213_2245-clear_error_without_a_terminal.md) |
 | 2026-12-13 | Install script and crates.io metadata | [20261213_2232-install_script_and_crate_metadata.md](./20261213_2232-install_script_and_crate_metadata.md) |
+| 2026-12-13 | Detection corpus and detector fixes | [20261213_2250-detection_corpus_and_detector_fixes.md](./20261213_2250-detection_corpus_and_detector_fixes.md) |

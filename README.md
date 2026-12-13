@@ -33,7 +33,8 @@ eget-rs --tui
 - Install from a `owner/repo` name, a GitHub URL, a direct asset URL, or a
   local archive.
 - Pick the right asset for the target OS and architecture, with a manual
-  prompt when several assets match.
+  prompt when several real builds match. Checksums, signatures, and system
+  packages in a release are not candidates.
 - Extract from `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz`, `.tar.xz`, `.txz`,
   `.tar.zst`, `.tar`, `.zip`, and single-file `.gz`, `.bz2`, `.xz`, `.zst`
   archives.
@@ -174,9 +175,19 @@ is. They use the local Cargo toolchain and run only when a Rust file is staged.
 `scripts/smoke.sh` downloads from real GitHub releases into a temporary
 directory and does not touch your real `~/.eget.installed.toml`.
 
+`tests/detection_corpus.rs` runs the asset detector over the asset names of
+75 real releases, without network access, and fails when fewer than 72% of
+them resolve to one asset. To see the ones that do not:
+
+```sh
+cargo test --test detection_corpus -- --nocapture
+```
+
 The design record for the port is in
 [`ai-specs/20261213_1742-complete_rust_port_of_eget.md`](ai-specs/20261213_1742-complete_rust_port_of_eget.md).
 It lists the places where this port deliberately differs from the Go tool.
+Later changes, including further differences from the Go tool, are recorded in
+[`ai-specs/INDEX.md`](ai-specs/INDEX.md).
 
 ## License
 
