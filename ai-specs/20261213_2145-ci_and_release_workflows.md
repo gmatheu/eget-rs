@@ -39,9 +39,11 @@ them without a reason.
   the `eget-rs` entry in `Cargo.lock`, and the `- Version \`X\`` line of
   `README.md`. `scripts/set-version.sh` rewrites all three and fails if one of
   them does not match the expected shape.
-- **CI runs only on a push to `main`.** It runs the checks listed in
-  `AGENTS.md`: `cargo fmt -- --check`, `cargo clippy --all-targets -- -D
-  warnings`, `cargo test`, `cargo build --release`.
+- **CI runs on every push to `main` and every pull request.** It runs the
+  checks listed in `AGENTS.md`: `cargo fmt -- --check`, `cargo clippy
+  --all-targets -- -D warnings`, `cargo test`, `cargo build --release`. The
+  pull request trigger was added so a change cannot be merged without the
+  checks having run on it.
 - **Linux binaries are static.** They are built against `musl` so one archive
   runs on any glibc version. macOS and Windows binaries are built on their
   own platforms.
