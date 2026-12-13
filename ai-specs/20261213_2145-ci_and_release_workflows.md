@@ -50,6 +50,15 @@ them without a reason.
   Each archive has a sibling `<archive>.sha256` file in `sha256sum` format.
   The detector skips names ending in `.sha256`, so the checksum files do not
   become install candidates.
+- **The workflow can also be started by hand with a release tag.** A run
+  started by `release: published` uses the workflow file stored at the tag's
+  commit, so fixing the workflow does not repair a failed run. Re-running is
+  `gh workflow run release.yml -f tag=vX.Y.Z`, which uses the workflow file on
+  `main` and uploads with `--clobber`. The version bump job is safe to repeat.
+- **Checksums are written per platform.** Linux and macOS use `shasum`. Windows
+  uses PowerShell `Get-FileHash`, because Git Bash on the Windows runner ships
+  neither `sha256sum` nor `shasum`. Every file has the `sha256sum` layout,
+  `<hash>  <file>`.
 
 ## Implementation
 
@@ -96,6 +105,11 @@ them without a reason.
 - **Asset names, checked against `detect::new_system_detector`:** with the
   five archives and their `.sha256` siblings as the asset list, every target
   system resolves to exactly its own archive.
-- **Not exercised on GitHub:** no workflow has run on GitHub Actions yet. The
-  Linux arm64, macOS, and Windows jobs have only been checked for YAML and
-  shell syntax.
+- **First run on GitHub, release `v0.1.0`:** the Linux amd64, Linux arm64,
+  macOS arm64, and macOS Intel jobs uploaded their archives and checksum
+  files. `sha256sum -c` accepted each checksum file, and the Linux amd64
+  archive held a statically linked binary printing `eget-rs version 0.1.0`.
+  The Windows job failed with `shasum: command not found`, which is why the
+  Windows checksum now comes from PowerShell. The Windows job has not run
+  since that change, and the `Get-FileHash` call was only checked against a
+  stand-in script.

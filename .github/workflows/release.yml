@@ -1,6 +1,9 @@
 name: Release
 
-# Runs when a GitHub release is published:
+# Runs when a GitHub release is published, or on demand with a release tag,
+# to republish a release whose run failed:
+#
+#   gh workflow run release.yml -f tag=vX.Y.Z
 #
 #   1. `assets` builds one archive per platform with the crate version forced
 #      to the released version and uploads it to the release, each with a
@@ -11,6 +14,12 @@ name: Release
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and publish (vX.Y.Z or vX.Y.Z-<pre>)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -49,14 +58,17 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Read the version from the release tag
         id: version
         shell: bash
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="$RELEASE_TAG"
           version="${tag#v}"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::release tag '$tag' is not vX.Y.Z or vX.Y.Z-<pre>"
@@ -101,13 +113,21 @@ jobs:
             archive="$name.tar.gz"
             tar -C "$bin_dir" -czf "dist/$archive" eget-rs
           fi
-          (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+          # Every checksum file uses the `sha256sum` format: `<hash>  <file>`.
+          if [[ "$GOOS" == windows ]]; then
+            # Git Bash on Windows ships neither sha256sum nor shasum.
+            sum=$(powershell -NoProfile -Command \
+              "(Get-FileHash -Algorithm SHA256 'dist/$archive').Hash.ToLower()")
+            echo "$sum  $archive" > "dist/$archive.sha256"
+          else
+            (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+          fi
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
 
       - name: Upload to the release
         shell: bash
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
+          gh release upload "$RELEASE_TAG" \
             "dist/${{ steps.package.outputs.archive }}" \
             "dist/${{ steps.package.outputs.archive }}.sha256" \
             --clobber
