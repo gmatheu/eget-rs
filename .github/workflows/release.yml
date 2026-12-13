@@ -1,0 +1,148 @@
+name: Release
+
+# Runs when a GitHub release is published:
+#
+#   1. `assets` builds one archive per platform with the crate version forced
+#      to the released version and uploads it to the release, each with a
+#      sibling `.sha256` file that `eget-rs` verifies against automatically.
+#   2. `bump` then sets `main` to the next development version.
+#
+# The release tag must be `vX.Y.Z` or `vX.Y.Z-<pre>`.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  assets:
+    name: eget-rs ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # upload assets to the release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            goos: linux
+            goarch: amd64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            goos: linux
+            goarch: arm64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            goos: darwin
+            goarch: arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            goos: darwin
+            goarch: amd64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            goos: windows
+            goarch: amd64
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version from the release tag
+        id: version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::release tag '$tag' is not vX.Y.Z or vX.Y.Z-<pre>"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install musl tools
+        if: matrix.goos == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Set the crate version to the released version
+        shell: bash
+        run: scripts/set-version.sh "${{ steps.version.outputs.version }}"
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package
+        id: package
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          bin_dir="target/${{ matrix.target }}/release"
+          name="eget-rs-${{ steps.version.outputs.version }}-${GOOS}_${GOARCH}"
+          mkdir dist
+          if [[ "$GOOS" == windows ]]; then
+            archive="$name.zip"
+            powershell -NoProfile -Command \
+              "Compress-Archive -Path '$bin_dir/eget-rs.exe' -DestinationPath 'dist/$archive'"
+          else
+            archive="$name.tar.gz"
+            tar -C "$bin_dir" -czf "dist/$archive" eget-rs
+          fi
+          (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to the release
+        shell: bash
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            "dist/${{ steps.package.outputs.archive }}" \
+            "dist/${{ steps.package.outputs.archive }}.sha256" \
+            --clobber
+
+  bump:
+    name: Set the next development version
+    needs: assets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the version bump to main
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Bump
+        shell: bash
+        env:
+          RELEASED: ${{ needs.assets.outputs.version }}
+        run: |
+          current=$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)
+          # `main` is at the released version (or a pre-release of it) only the
+          # first time this runs. Anything else means it was already bumped, or
+          # the release is for an older tag: leave `main` alone.
+          if [[ "${current%%-*}" != "${RELEASED%%-*}" ]]; then
+            echo "main is at $current, released is $RELEASED: nothing to bump."
+            exit 0
+          fi
+          next=$(scripts/next-dev-version.sh "$RELEASED")
+          scripts/set-version.sh "$next"
+          if git diff --quiet; then
+            echo "main is already at $next: nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(release): set version to $next"
+          git push

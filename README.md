@@ -47,14 +47,25 @@ eget-rs --tui
 
 ## Install
 
-Build from source with a stable Rust toolchain:
+Download an archive from a [GitHub release](https://github.com/gmatheu/eget-rs/releases):
+
+| Asset | System |
+|---|---|
+| `eget-rs-<version>-linux_amd64.tar.gz` | Linux x86-64 (static) |
+| `eget-rs-<version>-linux_arm64.tar.gz` | Linux arm64 (static) |
+| `eget-rs-<version>-darwin_amd64.tar.gz` | macOS Intel |
+| `eget-rs-<version>-darwin_arm64.tar.gz` | macOS Apple Silicon |
+| `eget-rs-<version>-windows_amd64.zip` | Windows x86-64 |
+
+Each archive has a sibling `.sha256` asset, which `eget-rs` uses to verify the
+download, so `eget-rs gmatheu/eget-rs` installs `eget-rs` from its own release.
+
+Or build from source with a stable Rust toolchain:
 
 ```sh
 cargo build --release
 # binary: target/release/eget-rs
 ```
-
-There are no prebuilt binaries yet.
 
 ## Usage
 
