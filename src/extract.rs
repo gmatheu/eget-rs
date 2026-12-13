@@ -1,6 +1,7 @@
 //! Archive extraction, ported from `extract.go` + `archive.go`.
 //!
-//! Assets are read fully in memory (they are single-binary release assets).
+//! The compressed asset is held in memory. Archive entries are read in one
+//! streaming pass, and only the files that are chosen are read into memory.
 //! `extract` returns Go's `(single, candidates, explanation)` triple: a directly
 //! chosen file, or the candidate list plus the exact error text from `extract.go`.
 
@@ -292,7 +293,6 @@ struct Entry {
     link_name: String,
     mode: u32,
     kind: Kind,
-    data: Vec<u8>,
 }
 
 enum Format {
@@ -323,8 +323,7 @@ fn format_of(name: &str) -> Format {
     }
 }
 
-/// Decompress based on the file's compression suffix (used for tar layers and
-/// single-file assets alike).
+/// Decompress a single-file asset into memory.
 fn decompress_to_vec(name: &str, data: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let res = if name.ends_with(".gz") || name.ends_with(".tgz") {
@@ -349,9 +348,35 @@ fn decompress_to_vec(name: &str, data: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn read_tar_entries<R: Read>(r: R) -> Result<Vec<Entry>> {
-    let mut ar = tar::Archive::new(r);
-    let mut out = Vec::new();
+/// A reader that decompresses the tar layer of `data` while it is read, so
+/// the decompressed archive is never held in memory.
+fn decompress_reader<'a>(name: &str, data: &'a [u8]) -> Result<Box<dyn Read + 'a>> {
+    let reader: Box<dyn Read + 'a> = if name.ends_with(".gz") || name.ends_with(".tgz") {
+        Box::new(flate2::read::GzDecoder::new(data))
+    } else if name.ends_with(".bz2") || name.ends_with(".tbz") {
+        Box::new(bzip2::read::BzDecoder::new(data))
+    } else if name.ends_with(".xz") || name.ends_with(".txz") {
+        Box::new(liblzma::read::XzDecoder::new(data))
+    } else if name.ends_with(".zst") {
+        Box::new(
+            zstd::stream::read::Decoder::new(data).map_err(|e| msg(format!("extract: {}", e)))?,
+        )
+    } else {
+        Box::new(data)
+    };
+    Ok(reader)
+}
+
+/// Offer the entries of a tar archive to `sel`, in archive order.
+fn walk_tar(
+    data: &[u8],
+    filename: &str,
+    sel: &mut Selection,
+    chooser: &dyn Chooser,
+    multiple: bool,
+) -> Result<()> {
+    let reader = decompress_reader(filename, data)?;
+    let mut ar = tar::Archive::new(reader);
     let entries = ar.entries().map_err(|e| msg(format!("extract: {}", e)))?;
     for ent in entries {
         let mut ent = ent.map_err(|e| msg(format!("extract: {}", e)))?;
@@ -374,28 +399,33 @@ fn read_tar_entries<R: Read>(r: R) -> Result<Vec<Entry>> {
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
         let mode = header.mode().unwrap_or(0);
-        let data = if kind == Kind::Normal {
-            let mut v = Vec::new();
-            Read::read_to_end(&mut ent, &mut v).map_err(|e| msg(format!("extract: {}", e)))?;
-            v
-        } else {
-            Vec::new()
-        };
-        out.push(Entry {
-            name,
-            link_name,
-            mode,
-            kind,
-            data,
-        });
+        sel.offer(
+            Entry {
+                name,
+                link_name,
+                mode,
+                kind,
+            },
+            &mut || {
+                let mut v = Vec::new();
+                Read::read_to_end(&mut ent, &mut v).map_err(|e| msg(format!("extract: {}", e)))?;
+                Ok(v)
+            },
+            chooser,
+            multiple,
+        )?;
+        // A directory takes everything below it, so the pass goes on.
+        if sel.direct.as_ref().is_some_and(|d| !d.is_dir) {
+            break;
+        }
     }
-    Ok(out)
+    Ok(())
 }
 
-fn read_zip_entries(data: &[u8]) -> Result<Vec<Entry>> {
+/// Offer the entries of a zip archive to `sel`, in archive order.
+fn walk_zip(data: &[u8], sel: &mut Selection, chooser: &dyn Chooser, multiple: bool) -> Result<()> {
     let mut ar = zip::ZipArchive::new(std::io::Cursor::new(data))
         .map_err(|e| msg(format!("extract: {}", e)))?;
-    let mut out = Vec::new();
     for i in 0..ar.len() {
         let mut f = ar.by_index(i).map_err(|e| msg(format!("extract: {}", e)))?;
         let name = f
@@ -403,128 +433,135 @@ fn read_zip_entries(data: &[u8]) -> Result<Vec<Entry>> {
             .map_err(|e| msg(format!("extract: {}", e)))?
             .to_string();
         let is_dir = name.ends_with('/') || f.is_dir();
-        let kind = if is_dir { Kind::Dir } else { Kind::Normal };
         let mode = f.unix_mode().unwrap_or(if is_dir { 0o755 } else { 0o644 });
-        let data = if kind == Kind::Normal {
-            let mut v = Vec::new();
-            Read::read_to_end(&mut f, &mut v).map_err(|e| msg(format!("extract: {}", e)))?;
-            v
-        } else {
-            Vec::new()
-        };
-        out.push(Entry {
-            name,
-            link_name: String::new(),
-            mode,
-            kind,
-            data,
-        });
-    }
-    Ok(out)
-}
-
-fn collect_children(entries: &[Entry], dir: &str) -> Vec<Child> {
-    let mut out = Vec::new();
-    for e in entries {
-        let Some(rel) = strip_dir(&e.name, dir) else {
-            continue;
-        };
-        match e.kind {
-            Kind::Dir => out.push(Child {
-                rel,
-                mode: e.mode,
-                is_dir: true,
-                link: None,
-                data: Vec::new(),
-            }),
-            Kind::Link | Kind::Symlink => out.push(Child {
-                rel,
-                mode: e.mode,
-                is_dir: false,
-                link: Some((e.link_name.clone(), e.kind == Kind::Symlink)),
-                data: Vec::new(),
-            }),
-            Kind::Normal => out.push(Child {
-                rel,
-                mode: e.mode,
-                is_dir: false,
-                link: None,
-                data: e.data.clone(),
-            }),
+        sel.offer(
+            Entry {
+                name,
+                link_name: String::new(),
+                mode,
+                kind: if is_dir { Kind::Dir } else { Kind::Normal },
+            },
+            &mut || {
+                let mut v = Vec::new();
+                Read::read_to_end(&mut f, &mut v).map_err(|e| msg(format!("extract: {}", e)))?;
+                Ok(v)
+            },
+            chooser,
+            multiple,
+        )?;
+        if sel.direct.as_ref().is_some_and(|d| !d.is_dir) {
+            break;
         }
     }
-    out
+    Ok(())
 }
 
-fn extract_archive(
-    entries: &[Entry],
-    chooser: &dyn Chooser,
-    multiple: bool,
-) -> (Option<ExtractedFile>, Vec<ExtractedFile>, Option<Error>) {
-    let mut candidates: Vec<ExtractedFile> = Vec::new();
-    let mut dirs: Vec<String> = Vec::new();
-    for f in entries {
-        if dirs.iter().any(|d| f.name.starts_with(d.as_str())) {
-            continue;
+/// What a pass over an archive has chosen so far.
+#[derive(Default)]
+struct Selection {
+    /// The single file to extract, when the chooser named it directly.
+    direct: Option<ExtractedFile>,
+    /// Files that may be the one to extract; more than one needs a choice.
+    candidates: Vec<ExtractedFile>,
+}
+
+impl Selection {
+    /// Offer one archive entry. `data` reads the bytes of a regular file and
+    /// is called only when the entry becomes part of the result.
+    fn offer(
+        &mut self,
+        e: Entry,
+        data: &mut dyn FnMut() -> Result<Vec<u8>>,
+        chooser: &dyn Chooser,
+        multiple: bool,
+    ) -> Result<()> {
+        // An entry below a directory that was chosen belongs to that
+        // directory, and is not offered on its own.
+        for dir in self.candidates.iter_mut().chain(self.direct.iter_mut()) {
+            if !dir.is_dir || !e.name.starts_with(dir.archive_name.as_str()) {
+                continue;
+            }
+            if let Some(rel) = strip_dir(&e.name, &dir.archive_name) {
+                dir.children.push(Child {
+                    rel,
+                    mode: e.mode,
+                    is_dir: e.kind == Kind::Dir,
+                    link: matches!(e.kind, Kind::Link | Kind::Symlink)
+                        .then(|| (e.link_name.clone(), e.kind == Kind::Symlink)),
+                    data: if e.kind == Kind::Normal {
+                        data()?
+                    } else {
+                        Vec::new()
+                    },
+                });
+            }
+            return Ok(());
         }
-        let (direct, possible) = chooser.choose(&f.name, f.kind == Kind::Dir, f.mode);
+        let (direct, possible) = chooser.choose(&e.name, e.kind == Kind::Dir, e.mode);
         if !direct && !possible {
-            continue;
+            return Ok(());
         }
-        let name = rename(&f.name, &f.name);
-        let ef = if f.kind == Kind::Dir {
-            dirs.push(f.name.clone());
-            ExtractedFile {
-                name,
-                archive_name: f.name.clone(),
-                mode: f.mode,
-                is_dir: true,
-                data: Vec::new(),
-                children: collect_children(entries, &f.name),
-            }
-        } else {
-            ExtractedFile {
-                name,
-                archive_name: f.name.clone(),
-                mode: f.mode,
-                is_dir: false,
-                data: f.data.clone(),
-                children: Vec::new(),
-            }
+        let name = rename(&e.name, &e.name);
+        let ef = ExtractedFile {
+            name,
+            archive_name: e.name,
+            mode: e.mode,
+            is_dir: e.kind == Kind::Dir,
+            data: if e.kind == Kind::Normal {
+                data()?
+            } else {
+                Vec::new()
+            },
+            children: Vec::new(),
         };
         if direct && !multiple {
-            return (Some(ef), vec![], None);
+            self.direct = Some(ef);
+        } else {
+            self.candidates.push(ef);
         }
-        candidates.push(ef);
+        Ok(())
     }
-    if candidates.len() == 1 {
-        let one = candidates.remove(0);
-        return (Some(one), vec![], None);
-    } else if candidates.is_empty() {
-        return (
+
+    /// The result of the pass: `(single, candidates, explanation)`.
+    fn finish(
+        self,
+        chooser: &dyn Chooser,
+    ) -> (Option<ExtractedFile>, Vec<ExtractedFile>, Option<Error>) {
+        if let Some(direct) = self.direct {
+            return (Some(direct), vec![], None);
+        }
+        let mut candidates = self.candidates;
+        if candidates.len() == 1 {
+            return (Some(candidates.remove(0)), vec![], None);
+        } else if candidates.is_empty() {
+            return (
+                None,
+                vec![],
+                Some(msg(format!(
+                    "target {} not found in archive",
+                    chooser.describe()
+                ))),
+            );
+        }
+        let n = candidates.len();
+        (
             None,
-            vec![],
+            candidates,
             Some(msg(format!(
-                "target {} not found in archive",
+                "{} candidates for target {} found",
+                n,
                 chooser.describe()
             ))),
-        );
+        )
     }
-    let n = candidates.len();
-    (
-        None,
-        candidates,
-        Some(msg(format!(
-            "{} candidates for target {} found",
-            n,
-            chooser.describe()
-        ))),
-    )
 }
 
 /// Extract the chosen file from `data`. `filename` drives format dispatch,
 /// `tool` names the extracted binary for single-file assets. Returns
 /// `(single, candidates, explanation)`; see the module docs.
+///
+/// The archive is read in one pass. Only the files that end up in the result
+/// are read into memory; the rest of the archive is decompressed and skipped.
 pub fn extract(
     data: &[u8],
     filename: &str,
@@ -533,41 +570,37 @@ pub fn extract(
     multiple: bool,
 ) -> (Option<ExtractedFile>, Vec<ExtractedFile>, Option<Error>) {
     let tool = if tool.is_empty() { filename } else { tool };
-    let entries: Vec<Entry> = match format_of(filename) {
-        Format::TarGz | Format::TarBz2 | Format::TarXz | Format::TarZst | Format::Tar => {
-            match decompress_to_vec(filename, data)
-                .and_then(|d| read_tar_entries(std::io::Cursor::new(d)))
-            {
-                Ok(e) => e,
-                Err(err) => return (None, vec![], Some(err)),
+    if let Format::Single = format_of(filename) {
+        return match decompress_to_vec(filename, data) {
+            Ok(d) => {
+                let name = rename(filename, tool);
+                (
+                    Some(ExtractedFile {
+                        name,
+                        archive_name: filename.to_string(),
+                        mode: 0o666,
+                        is_dir: false,
+                        data: d,
+                        children: Vec::new(),
+                    }),
+                    vec![],
+                    None,
+                )
             }
-        }
-        Format::Zip => match read_zip_entries(data) {
-            Ok(e) => e,
-            Err(err) => return (None, vec![], Some(err)),
-        },
-        Format::Single => {
-            return match decompress_to_vec(filename, data) {
-                Ok(d) => {
-                    let name = rename(filename, tool);
-                    (
-                        Some(ExtractedFile {
-                            name,
-                            archive_name: filename.to_string(),
-                            mode: 0o666,
-                            is_dir: false,
-                            data: d,
-                            children: Vec::new(),
-                        }),
-                        vec![],
-                        None,
-                    )
-                }
-                Err(e) => (None, vec![], Some(e)),
-            };
-        }
+            Err(e) => (None, vec![], Some(e)),
+        };
+    }
+
+    let mut sel = Selection::default();
+    let walked = if let Format::Zip = format_of(filename) {
+        walk_zip(data, &mut sel, chooser, multiple)
+    } else {
+        walk_tar(data, filename, &mut sel, chooser, multiple)
     };
-    extract_archive(&entries, chooser, multiple)
+    if let Err(err) = walked {
+        return (None, vec![], Some(err));
+    }
+    sel.finish(chooser)
 }
 
 fn write_file(data: &[u8], to: &Path, mode: u32) -> Result<()> {

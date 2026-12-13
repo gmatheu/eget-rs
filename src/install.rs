@@ -526,41 +526,39 @@ pub fn install(target: &str, opts: &Options, select: Selector) -> Result<Install
         } else {
             Box::new(BinaryChooser { tool: tool.clone() })
         };
-        let (single, mut bins, expl) = extract::extract(&buf, &filename, &tool, &*chooser, all);
-        let mut bin: Option<ExtractedFile> = single;
-
-        if let Some(e) = expl {
-            if !bins.is_empty() && !all {
-                eprintln!("{}: please select manually", e);
-                let mut choices: Vec<String> =
-                    bins.iter().map(|c| c.archive_name.clone()).collect();
-                choices.push("all".to_string());
-                let idx = select(&choices)?;
-                if idx == bins.len() {
-                    all = true;
-                } else {
-                    bin = Some(bins[idx].clone());
+        let (single, candidates, expl) = extract::extract(&buf, &filename, &tool, &*chooser, all);
+        // The compressed asset is not needed once the files are chosen.
+        drop(buf);
+        // The files to write. One result is written as it is. Several
+        // candidates are written together when `all` is set, or reduced to
+        // the one the user picks.
+        let files: Vec<ExtractedFile> = match single {
+            Some(one) => vec![one],
+            None => match expl {
+                Some(e) if candidates.is_empty() => return Err(e),
+                Some(e) => {
+                    if all {
+                        candidates
+                    } else {
+                        eprintln!("{}: please select manually", e);
+                        let mut choices: Vec<String> =
+                            candidates.iter().map(|c| c.archive_name.clone()).collect();
+                        choices.push("all".to_string());
+                        let idx = select(&choices)?;
+                        if idx < candidates.len() {
+                            // The candidates before the chosen one are dropped.
+                            candidates.into_iter().nth(idx).into_iter().collect()
+                        } else {
+                            all = true;
+                            candidates
+                        }
+                    }
                 }
-            } else if bins.is_empty() {
-                return Err(e);
-            }
-        }
+                None => candidates,
+            },
+        };
 
-        if bins.is_empty() {
-            if let Some(b) = bin.clone() {
-                bins.push(b);
-            }
-        }
-
-        if all {
-            for b in &bins {
-                let out = output_path(b, opts, all);
-                b.write(&out)?;
-                if out != "-" {
-                    extracted_files.push(out);
-                }
-            }
-        } else if let Some(b) = &bin {
+        for b in &files {
             let out = output_path(b, opts, all);
             b.write(&out)?;
             if out != "-" {

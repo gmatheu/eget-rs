@@ -99,7 +99,10 @@ step):
   `detect.go`'s exact error strings.
 - `src/extract.rs` — format dispatch (`.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz`,
   `.tar.xz`/`.txz`, `.tar.zst`, `.tar`, `.zip`, lone `.gz`/`.bz2`/`.xz`/`.zst`,
-  passthrough), whole-buffer decompression; `Chooser` (`BinaryChooser`,
+  passthrough), one streaming pass over the archive entries (only the chosen
+  files are read into memory, see
+  [20261213_2310-stream_archive_extraction.md](20261213_2310-stream_archive_extraction.md));
+  `Chooser` (`BinaryChooser`,
   `GlobChooser`); `ExtractedFile` (+ a directory's subtree as `children` for
   the dir-recursion path); `is_exec`/`rename`/`mode_from`; `extract` triple.
 - `src/install.rs` — the find → detect → download → verify → extract → write
