@@ -294,11 +294,15 @@ fn output_path(bin: &ExtractedFile, opts: &Options, all: bool) -> String {
     out
 }
 
-/// Install `target` using the resolved `opts`. `select` handles interactive
-/// candidate choices (CLI prompt or TUI picker).
-pub fn install(target: &str, opts: &Options, select: Selector) -> Result<InstallOutcome> {
-    let client = Client::new(opts.disable_ssl)?;
-
+/// Steps 1 and 2 of an install: the asset to download for `target`, with the
+/// assets of the release and the tool name. `select` handles a choice between
+/// several assets.
+fn locate(
+    target: &str,
+    opts: &Options,
+    select: Selector,
+    client: &Client,
+) -> Result<(String, Vec<String>, String, bool)> {
     // 1. Finder + tool name.
     let (assets, tool, direct) =
         if is_local_file(target) || (is_url(target) && !is_github_url(target)) {
@@ -443,6 +447,14 @@ pub fn install(target: &str, opts: &Options, select: Selector) -> Result<Install
         }
         None => direct_url.unwrap_or_default(),
     };
+    Ok((url, assets, tool, direct))
+}
+
+/// Install `target` using the resolved `opts`. `select` handles interactive
+/// candidate choices (CLI prompt or TUI picker).
+pub fn install(target: &str, opts: &Options, select: Selector) -> Result<InstallOutcome> {
+    let client = Client::new(opts.disable_ssl)?;
+    let (url, assets, tool, _direct) = locate(target, opts, select, &client)?;
 
     // 3. Download.
     let mut buf: Vec<u8> = Vec::new();
@@ -576,4 +588,17 @@ pub fn install(target: &str, opts: &Options, select: Selector) -> Result<Install
 pub fn install_auto(target: &str, opts: &Options) -> Result<InstallOutcome> {
     let mut select = |_: &[String]| -> Result<usize> { Ok(0) };
     install(target, opts, &mut select)
+}
+
+/// The asset an install of `target` would download, without downloading it.
+/// An error when several assets match and a choice is needed.
+pub fn planned_asset(target: &str, opts: &Options) -> Result<String> {
+    let client = Client::new(opts.disable_ssl)?;
+    let mut choose = |_: &[String]| -> Result<usize> {
+        Err(msg(
+            "several assets match; run without --dry-run to choose one, or use --asset",
+        ))
+    };
+    let (url, _, _, _) = locate(target, opts, &mut choose, &client)?;
+    Ok(basename(&url).to_string())
 }

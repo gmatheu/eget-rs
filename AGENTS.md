@@ -34,6 +34,7 @@ not, the lists below say so.
 | `src/extract.rs` | Archive extraction and file selection. |
 | `src/verify.rs` | SHA-256 verification. |
 | `src/install.rs` | The install pipeline and the installed-state records. |
+| `src/download_all.rs` | `--download-all`: every repository section of the config file. |
 | `src/update.rs` | Upgrade checks and `--upgrade-all`. |
 | `src/tui.rs` | Terminal UI: list model, pickers, menu. |
 | `scripts/smoke.sh` | Live end-to-end test against real GitHub releases. |
@@ -56,8 +57,8 @@ not, the lists below say so.
   `sha256sum` line, and Windows `CertUtil` output.
 - **Boolean CLI flags map to `Some(true)` or `None`.** An unpassed flag defers
   to the config file.
-- **`--source` and `--download-all` are rejected** with exit code 2. Do not
-  implement them unless the task asks for it.
+- **`--source` is rejected** with exit code 2. Do not implement it unless the
+  task asks for it.
 - **Upgrades run in-process** through the shared install pipeline. Do not
   re-exec the binary.
 - Keep `edition = "2021"` unless `std::env::set_var` is no longer used; the
