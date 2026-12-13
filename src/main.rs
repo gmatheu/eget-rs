@@ -69,6 +69,11 @@ struct Cli {
     #[arg(long = "verify-sha256")]
     verify_sha256: Option<String>,
 
+    /// verify a minisign signature of the asset or its checksum file against this public key
+    /// (a minisign.pub file, a URL to one, or the base64 key)
+    #[arg(long = "verify-key")]
+    verify_key: Option<String>,
+
     /// show GitHub API rate limiting information
     #[arg(long)]
     rate: bool,
@@ -159,6 +164,7 @@ fn build_cli_options(cli: &Cli) -> CliOptions {
         asset: (!cli.asset.is_empty()).then(|| cli.asset.clone()),
         hash: cli.sha256.then_some(true),
         verify: cli.verify_sha256.clone(),
+        verify_key: cli.verify_key.clone(),
         disable_ssl: cli.disable_ssl.then_some(true),
     }
 }
@@ -261,6 +267,10 @@ fn main() {
                     eprintln!("{}: {}", target, e);
                 }
                 return;
+            }
+            if let Error::Signature(m) = &e {
+                eprintln!("{}: {}", target, m);
+                std::process::exit(1);
             }
             fatal(e);
         }
