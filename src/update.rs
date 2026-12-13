@@ -1,5 +1,7 @@
 //! In-process upgrade logic, ported from `installed.go`'s update functions.
 
+use std::sync::Mutex;
+
 use chrono::Utc;
 
 use crate::config::{
@@ -7,8 +9,7 @@ use crate::config::{
     Options,
 };
 use crate::error::{msg, Error, Result};
-use crate::find::{Finder, GithubAssetFinder};
-use crate::github::Release;
+use crate::find::GithubAssetFinder;
 use crate::http::Client;
 use crate::install::{install, InstallOutcome};
 
@@ -88,48 +89,27 @@ pub fn options_from_table(t: &toml::Table) -> Options {
     o
 }
 
-/// Latest stable release tag for `repo` (`installed.go:getLatestTag`).
-pub fn get_latest_tag(client: &Client, repo: &str) -> Result<String> {
-    let url = format!("https://api.github.com/repos/{}/releases/latest", repo);
-    let resp = client.get(&url)?;
-    if resp.status() != reqwest::StatusCode::OK {
-        let status = format!("{}", resp.status());
-        let code = resp.status().as_u16();
-        let body = resp.bytes()?.to_vec();
-        return Err(Error::Github(crate::error::GithubError {
-            status,
-            code,
-            body,
-            url,
-        }));
-    }
-    let body = resp.bytes()?;
-    let release: Release = serde_json::from_slice(&body)?;
-    Ok(release.tag_name)
-}
-
 /// Does `entry` have a newer release? Returns `(needs_upgrade, latest_tag)`.
+///
+/// One API request: the latest release carries both its tag and its assets.
 pub fn check_for_upgrade(entry: &InstalledEntry) -> Result<(bool, String)> {
     if !entry.repo.contains('/') {
         return Err(msg("non-GitHub repos not supported for upgrade checks"));
     }
-    let client = client_for(entry)?;
-    let min_time = entry.release_date.as_ref().and_then(chrono_from_toml_dt);
     let finder = GithubAssetFinder {
-        client: client.clone(),
+        client: client_for(entry)?,
         repo: entry.repo.clone(),
         tag: "latest".into(),
         prerelease: false,
-        min_time,
+        min_time: entry.release_date.as_ref().and_then(chrono_from_toml_dt),
     };
-    match finder.find() {
+    let latest_tag = match finder.find_release() {
         Err(Error::NoUpgrade) => {
             return Ok((false, entry.tag.clone().unwrap_or_default()));
         }
         Err(e) => return Err(e),
-        Ok(_) => {}
-    }
-    let latest_tag = get_latest_tag(&client, &entry.repo)?;
+        Ok(release) => release.tag_name,
+    };
     if let Some(tag) = &entry.tag {
         if *tag == latest_tag {
             return Ok((false, tag.clone()));
@@ -178,10 +158,46 @@ pub fn all_candidates() -> Vec<UpgradeCandidate> {
     candidates
 }
 
-/// Run the upgrade loop over `candidates` (`installed.go:upgradeAllPackages`).
+/// How many packages are checked for upgrades at the same time.
+const CHECK_CONCURRENCY: usize = 4;
+
+/// Run `f` on every item, at most `limit` at a time. Results keep the input
+/// order.
+fn map_bounded<T: Send, R: Send>(items: Vec<T>, limit: usize, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let count = items.len();
+    let queue = Mutex::new(items.into_iter().enumerate());
+    let out = Mutex::new((0..count).map(|_| None).collect::<Vec<Option<R>>>());
+    let workers = limit.max(1).min(count);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let next = queue.lock().unwrap().next();
+                let Some((i, item)) = next else { break };
+                let r = f(item);
+                out.lock().unwrap()[i] = Some(r);
+            });
+        }
+    });
+    out.into_inner()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.expect("every item produced a result"))
+        .collect()
+}
+
+/// Check every candidate for an upgrade, then upgrade the outdated ones
+/// (`installed.go:upgradeAllPackages`).
+///
+/// The checks only call the API and at most `CHECK_CONCURRENCY` run at a
+/// time. The upgrades run one after the other: each one downloads and
+/// rewrites the installed-state file.
 pub fn execute_upgrades(candidates: Vec<UpgradeCandidate>, dry_run: bool) -> Vec<UpgradeResult> {
-    let mut results = Vec::new();
-    for cand in candidates {
+    let checks = map_bounded(candidates, CHECK_CONCURRENCY, |cand| {
+        let check = check_for_upgrade(&cand.entry);
+        (cand, check)
+    });
+    let mut results = Vec::with_capacity(checks.len());
+    for (cand, check) in checks {
         let mut result = UpgradeResult {
             repo: cand.repo.clone(),
             current: cand.entry.tag.clone().unwrap_or_default(),
@@ -189,7 +205,7 @@ pub fn execute_upgrades(candidates: Vec<UpgradeCandidate>, dry_run: bool) -> Vec
             action: Action::Skip,
             error: None,
         };
-        match check_for_upgrade(&cand.entry) {
+        match check {
             Err(e) => {
                 result.action = Action::Error;
                 result.error = Some(e.to_string());
@@ -322,4 +338,45 @@ pub fn render_upgrade_results(results: &[UpgradeResult], dry_run: bool) -> Strin
         up, skip, err
     ));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn map_bounded_keeps_order_and_the_limit() {
+        let running = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let items: Vec<usize> = (0..24).collect();
+        let out = map_bounded(items, 3, |n| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(5));
+            running.fetch_sub(1, Ordering::SeqCst);
+            n * 2
+        });
+        assert_eq!(out, (0..24).map(|n| n * 2).collect::<Vec<_>>());
+        assert!(peak.load(Ordering::SeqCst) <= 3, "more than 3 at a time");
+    }
+
+    #[test]
+    fn map_bounded_runs_items_in_parallel() {
+        // Four 100 ms items run at once, not one after the other (400 ms).
+        let start = Instant::now();
+        map_bounded(vec![(); 4], 4, |_| {
+            std::thread::sleep(Duration::from_millis(100));
+        });
+        assert!(start.elapsed() < Duration::from_millis(350));
+    }
+
+    #[test]
+    fn map_bounded_handles_no_items_and_a_zero_limit() {
+        let none: Vec<usize> = map_bounded(Vec::new(), 4, |n| n);
+        assert!(none.is_empty());
+        let out = map_bounded(vec![1, 2], 0, |n| n + 1);
+        assert_eq!(out, vec![2, 3]);
+    }
 }
