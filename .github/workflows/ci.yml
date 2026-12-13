@@ -1,9 +1,10 @@
 name: CI
 
-# The checks from AGENTS.md, on every push to main.
+# The checks from AGENTS.md, on every push to main and every pull request.
 on:
   push:
     branches: [main]
+  pull_request:
 
 permissions:
   contents: read
