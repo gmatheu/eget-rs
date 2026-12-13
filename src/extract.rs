@@ -744,8 +744,11 @@ mod tests {
         assert!(s.contains("not found in archive"), "error: {}", s);
     }
 
-    /// Tar with explicit entry types: `(name, kind, mode, data, link target)`.
-    fn tar_entries(entries: &[(&str, tar::EntryType, u32, &[u8], &str)]) -> Vec<u8> {
+    /// A tar entry for `tar_entries`: `(name, kind, mode, data, link target)`.
+    type TarEntry<'a> = (&'a str, tar::EntryType, u32, &'a [u8], &'a str);
+
+    /// Tar with explicit entry types.
+    fn tar_entries(entries: &[TarEntry]) -> Vec<u8> {
         let mut b = tar::Builder::new(Vec::new());
         for (name, kind, mode, data, link) in entries {
             let mut h = tar::Header::new_gnu();
@@ -764,7 +767,7 @@ mod tests {
     }
 
     /// Extract the `dist` directory from `entries` and materialize it at `to`.
-    fn write_dist(entries: &[(&str, tar::EntryType, u32, &[u8], &str)], to: &Path) -> Result<()> {
+    fn write_dist(entries: &[TarEntry], to: &Path) -> Result<()> {
         let data = tar_entries(entries);
         let chooser = GlobChooser::new("*").unwrap();
         let (single, _, err) = extract(&data, "x.tar", "tool", &chooser, false);
@@ -840,7 +843,7 @@ mod tests {
             dist[0],
             ("dist/link", Link, 0o644, b"".as_slice(), "../marker"),
         ];
-        let cases: [(&str, &[(&str, tar::EntryType, u32, &[u8], &str)]); 4] = [
+        let cases: [(&str, &[TarEntry]); 4] = [
             ("child path climbing out", &climbing),
             ("absolute symlink target", &absolute_symlink),
             ("relative symlink target climbing out", &relative_symlink),
