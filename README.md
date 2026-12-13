@@ -1,0 +1,126 @@
+# eget-rs
+
+A Rust port of [`eget`](https://github.com/zyedidia/eget), the tool that installs
+prebuilt binaries straight from GitHub release assets.
+
+```sh
+eget-rs jgm/pandoc            # latest release for the host system
+eget-rs -t 0.44.0 junegunn/fzf
+eget-rs --system darwin/arm64 sharkdp/fd
+eget-rs -f eget.1 zyedidia/eget      # extract a single file by glob
+eget-rs --verify-sha256 <hash> BurntSushi/ripgrep
+eget-rs --list-installed
+eget-rs --upgrade-all
+eget-rs --tui
+```
+
+## Status
+
+- **Fully vibed-coded.** This port was written by an AI coding agent, not by hand.
+  Review it before you trust it with anything important.
+- It is an independent implementation, not an official release of `eget`. The
+  original is the Go project by Zachary Yedidia:
+  <https://github.com/zyedidia/eget>. This port lives at
+  <https://github.com/gmatheu/eget>.
+- It is a Rust reimplementation of the Go tool's behavior; it shares no code
+  with the original.
+- `--source` and `--download-all` are **not supported**. Either one exits with
+  code 2 and an explanatory message.
+- Version `0.1.0`. Interfaces and behavior may still change.
+
+## Features
+
+- Install from a `owner/repo` name, a GitHub URL, a direct asset URL, or a
+  local archive.
+- Pick the right asset for the target OS and architecture, with a manual
+  prompt when several assets match.
+- Extract from `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz`, `.tar.xz`, `.txz`,
+  `.tar.zst`, `.tar`, `.zip`, and single-file `.gz`, `.bz2`, `.xz`, `.zst`
+  archives.
+- Verify a download with `--verify-sha256 <hash>`, or against a sibling
+  `.sha256` / `.sha256sum` asset when the release provides one.
+- Record installs and use them for `--list-installed`, `--upgrade-all`, and
+  `--remove`.
+- A fuzzy-search terminal UI for install, bulk upgrade, and remove.
+- Config and installed-state files use the same TOML format as the Go tool,
+  so both binaries can read each other's state.
+
+## Install
+
+Build from source with a stable Rust toolchain:
+
+```sh
+cargo build --release
+# binary: target/release/eget-rs
+```
+
+There are no prebuilt binaries yet.
+
+## Usage
+
+```
+eget-rs [OPTIONS] TARGET
+```
+
+`TARGET` is optional for `--tui`, `--rate`, `--list-installed`, and
+`--upgrade-all`. With no target and none of those flags, it prints the help.
+
+| Flag | Effect |
+|---|---|
+| `-t, --tag <TAG>` | Use this release tag instead of the latest one. |
+| `--pre-release` | Include pre-releases when picking the latest release. |
+| `-s, --system <OS/ARCH>` | Target system, such as `linux/amd64`. `all` matches every choice. Defaults to the host. |
+| `-a, --asset <FILTER>` | Only consider assets containing this string. Repeatable. A leading `^` excludes matches. |
+| `-f, --file <GLOB>` | Glob that selects which files to extract. |
+| `--all` | Extract every candidate file instead of prompting. |
+| `--to <PATH>` | Move the extracted file to this path. |
+| `-d, --download-only` | Save the asset without extracting it. |
+| `--upgrade-only` | Download only if the release is newer than the installed one. |
+| `--sha256` | Print the SHA-256 hash of the downloaded asset. |
+| `--verify-sha256 <HASH>` | Fail unless the downloaded asset has this SHA-256 hash. |
+| `-q, --quiet` | Print only essential output. |
+| `--dry-run` | Report what would happen without changing anything. |
+| `-r, --remove` | Remove `TARGET` from `$EGET_BIN` or the current directory. |
+| `--list-installed` | List installed packages. |
+| `--upgrade-all` | Upgrade every installed package that has a newer release. |
+| `--interactive` | Pick which packages to upgrade. |
+| `--tui` | Open the terminal UI menu (install, upgrade, remove). |
+| `--rate` | Show the GitHub API rate limit. |
+| `-k, --disable-ssl` | Skip SSL verification for downloads. |
+| `-v, --version` | Print the version. |
+
+## Environment
+
+| Variable | Effect |
+|---|---|
+| `EGET_BIN` | Directory that receives extracted binaries. Defaults to the current directory. |
+| `EGET_CONFIG` | Path to the config file. Otherwise the first of `~/.eget.toml`, `./eget.toml`, or `$XDG_CONFIG_HOME/eget/eget.toml` is used. |
+| `EGET_GITHUB_TOKEN` | GitHub API token. A value starting with `@` is read from that file. |
+| `GITHUB_TOKEN` | Fallback token when `EGET_GITHUB_TOKEN` is not set. |
+| `XDG_CONFIG_HOME` | Standard XDG location, used as a fallback for the config and the installed-state file. |
+
+Without a token, the GitHub API allows 60 requests per hour.
+
+Installed packages are recorded in `~/.eget.installed.toml`, or in
+$XDG_CONFIG_HOME/eget/installed.toml when that file does not exist.
+
+## Development
+
+```sh
+cargo test
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+cargo build --release && ./scripts/smoke.sh   # live end-to-end test, needs network access
+```
+
+`scripts/smoke.sh` downloads from real GitHub releases into a temporary
+directory and does not touch your real `~/.eget.installed.toml`.
+
+The design record for the port is in
+[`ai-specs/20261213_1742-complete_rust_port_of_eget.md`](ai-specs/20261213_1742-complete_rust_port_of_eget.md).
+It lists the places where this port deliberately differs from the Go tool.
+
+## License
+
+This repository does not include a license file yet. The original `eget` is
+MIT licensed; see <https://github.com/zyedidia/eget>.
