@@ -5,6 +5,7 @@
 //! chosen file, or the candidate list plus the exact error text from `extract.go`.
 
 use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::{msg, Error, Result};
 
@@ -46,38 +47,64 @@ impl ExtractedFile {
         if self.is_dir {
             return self.write_dir(to);
         }
-        write_file(&self.data, to, self.mode())
+        write_file(&self.data, Path::new(to), self.mode())
     }
 
     fn write_dir(&self, to: &str) -> Result<()> {
         std::fs::create_dir_all(to)?;
-        let mut links: Vec<(String, String, bool)> = Vec::new();
+        let root = std::fs::canonicalize(to)?;
+        // `(link path, link target, is_symlink)`, created after the files they point to.
+        let mut links: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
         for c in &self.children {
-            let newname = join(to, &c.rel);
+            let Some(rel) = relative_path(&c.rel) else {
+                return Err(unsafe_path(&c.rel));
+            };
+            if rel.as_os_str().is_empty() {
+                continue;
+            }
+            let newname = root.join(&rel);
             if c.is_dir {
                 std::fs::create_dir_all(&newname)?;
             } else if let Some((target, sym)) = &c.link {
-                links.push((newname.clone(), target.clone(), *sym));
+                // A symlink target is relative to the link's directory, as the
+                // kernel resolves it; a tar hard-link target is archive-relative.
+                let resolved = if *sym {
+                    let base = newname.parent().unwrap_or(Path::new("."));
+                    resolve(&base.join(target))
+                } else {
+                    strip_dir(target, &self.archive_name)
+                        .and_then(|rel| relative_path(&rel))
+                        .map(|rel| root.join(rel))
+                };
+                match resolved {
+                    Some(t) if t.starts_with(&root) => links.push((
+                        newname,
+                        if *sym { PathBuf::from(target.clone()) } else { t },
+                        *sym,
+                    )),
+                    _ => return Err(unsafe_link(target)),
+                }
             } else {
                 write_file(&c.data, &newname, mode_from(&c.rel, c.mode))?;
             }
         }
-        for (newname, oldname, sym) in links {
+        for (newname, target, sym) in links {
             let _ = std::fs::remove_file(&newname);
-            if let Some(parent) = std::path::Path::new(&newname).parent() {
+            if let Some(parent) = newname.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
             #[cfg(unix)]
             {
                 if sym {
-                    std::os::unix::fs::symlink(&oldname, &newname)?;
+                    // Keep the archive's relative target so the tree stays movable.
+                    std::os::unix::fs::symlink(&target, &newname)?;
                 } else {
-                    std::fs::hard_link(&oldname, &newname)?;
+                    std::fs::hard_link(&target, &newname)?;
                 }
             }
             #[cfg(not(unix))]
             {
-                let _ = (oldname, sym);
+                let _ = (target, sym);
             }
         }
         Ok(())
@@ -159,12 +186,54 @@ fn basename(name: &str) -> &str {
     n.rsplit('/').next().unwrap_or(n)
 }
 
-fn join(dir: &str, rel: &str) -> String {
-    format!(
-        "{}/{}",
-        dir.trim_end_matches('/'),
-        rel.trim_start_matches('/')
-    )
+/// `name` relative to the archive directory `dir`: `None` unless `name` is a
+/// strict child of `dir`.
+fn strip_dir(name: &str, dir: &str) -> Option<String> {
+    name.strip_prefix(dir.trim_end_matches('/'))?
+        .strip_prefix('/')
+        .map(|rest| rest.trim_start_matches('/').to_string())
+}
+
+/// A strictly relative path made of normal components only: `None` for an
+/// absolute path, a drive prefix, or any `..`.
+fn relative_path(rel: &str) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for c in Path::new(rel).components() {
+        match c {
+            Component::Normal(c) => out.push(c),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Lexically resolve `.` and `..`; `None` when `..` climbs above the root.
+fn resolve(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            Component::CurDir => {}
+            c => out.push(c.as_os_str()),
+        }
+    }
+    Some(out)
+}
+
+fn unsafe_path(path: &str) -> Error {
+    msg(format!("extract: refusing to write unsafe path `{}`", path))
+}
+
+fn unsafe_link(target: &str) -> Error {
+    msg(format!(
+        "extract: refusing to create link to `{}` outside the output directory",
+        target
+    ))
 }
 
 /// True if the file is definitely not an executable (`.deb`, `.1`, `.txt`).
@@ -353,13 +422,9 @@ fn read_zip_entries(data: &[u8]) -> Result<Vec<Entry>> {
 fn collect_children(entries: &[Entry], dir: &str) -> Vec<Child> {
     let mut out = Vec::new();
     for e in entries {
-        if !e.name.starts_with(dir) {
+        let Some(rel) = strip_dir(&e.name, dir) else {
             continue;
-        }
-        let rel = e.name[dir.len()..].trim_start_matches('/').to_string();
-        if rel.is_empty() {
-            continue;
-        }
+        };
         match e.kind {
             Kind::Dir => out.push(Child {
                 rel,
@@ -501,13 +566,13 @@ pub fn extract(
     extract_archive(&entries, chooser, multiple)
 }
 
-fn write_file(data: &[u8], to: &str, mode: u32) -> Result<()> {
-    if to.starts_with('-') {
+fn write_file(data: &[u8], to: &Path, mode: u32) -> Result<()> {
+    if to == Path::new("-") {
         std::io::stdout().write_all(data)?;
         return Ok(());
     }
     let _ = std::fs::remove_file(to);
-    if let Some(parent) = std::path::Path::new(to).parent() {
+    if let Some(parent) = to.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
@@ -673,5 +738,116 @@ mod tests {
         assert!(cands.is_empty());
         let s = err.unwrap().to_string();
         assert!(s.contains("not found in archive"), "error: {}", s);
+    }
+
+    /// Tar with explicit entry types: `(name, kind, mode, data, link target)`.
+    fn tar_entries(entries: &[(&str, tar::EntryType, u32, &[u8], &str)]) -> Vec<u8> {
+        let mut b = tar::Builder::new(Vec::new());
+        for (name, kind, mode, data, link) in entries {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(*kind);
+            h.set_mode(*mode);
+            h.set_size(data.len() as u64);
+            // Raw name write: the builder refuses `..`, which is exactly what these tests need.
+            h.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+            if !link.is_empty() {
+                h.set_link_name(link).unwrap();
+            }
+            h.set_cksum();
+            b.append(&h, *data).unwrap();
+        }
+        b.into_inner().unwrap()
+    }
+
+    /// Extract the `dist` directory from `entries` and materialize it at `to`.
+    fn write_dist(
+        entries: &[(&str, tar::EntryType, u32, &[u8], &str)],
+        to: &Path,
+    ) -> Result<()> {
+        let data = tar_entries(entries);
+        let chooser = GlobChooser::new("*").unwrap();
+        let (single, _, err) = extract(&data, "x.tar", "tool", &chooser, false);
+        assert!(err.is_none(), "{:?}", err.map(|e| e.to_string()));
+        assert!(single.as_ref().unwrap().is_dir);
+        single.unwrap().write(to.to_str().unwrap())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dir_glob_extracts_subtree_with_in_tree_links() {
+        use tar::EntryType::{Directory, Link, Regular, Symlink};
+        let out = tempfile::tempdir().unwrap();
+        write_dist(
+            &[
+                ("dist", Directory, 0o755, b"", ""),
+                ("dist/bin/tool", Regular, 0o755, b"binary", ""),
+                ("dist/lib/lib.so", Regular, 0o644, b"lib", ""),
+                ("dist/bin/tool-link", Link, 0o755, b"", "dist/bin/tool"),
+                ("dist/bin/lib-link", Symlink, 0o777, b"", "../lib/lib.so"),
+            ],
+            &out.path().join("dist"),
+        )
+        .unwrap();
+        let base = out.path().join("dist");
+        assert_eq!(std::fs::read(base.join("bin/tool")).unwrap(), b"binary");
+        assert_eq!(
+            std::fs::read(base.join("bin/tool-link")).unwrap(),
+            b"binary",
+            "hard link resolves to the in-tree file"
+        );
+        assert_eq!(
+            std::fs::read_link(base.join("bin/lib-link")).unwrap(),
+            Path::new("../lib/lib.so")
+        );
+        assert_eq!(std::fs::read(base.join("bin/lib-link")).unwrap(), b"lib");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dir_glob_rejects_escaping_children_and_links() {
+        use tar::EntryType::{Directory, Link, Regular, Symlink};
+        let outside_dir = tempfile::tempdir().unwrap();
+        let marker = outside_dir.path().join("marker");
+        std::fs::write(&marker, b"outside").unwrap();
+        let outside = marker.to_str().unwrap();
+        let dist = [("dist", Directory, 0o755, b"".as_slice(), "")];
+        let climbing = [
+            dist[0],
+            ("dist/sub/../../marker", Regular, 0o644, b"pwned".as_slice(), ""),
+        ];
+        let absolute_symlink = [
+            dist[0],
+            ("dist/link", Symlink, 0o777, b"".as_slice(), outside),
+        ];
+        let relative_symlink = [
+            dist[0],
+            ("dist/link", Symlink, 0o777, b"".as_slice(), "../../etc/passwd"),
+        ];
+        let hard_link = [
+            dist[0],
+            ("dist/link", Link, 0o644, b"".as_slice(), "../marker"),
+        ];
+        let cases: [(&str, &[(&str, tar::EntryType, u32, &[u8], &str)]); 4] = [
+            ("child path climbing out", &climbing),
+            ("absolute symlink target", &absolute_symlink),
+            ("relative symlink target climbing out", &relative_symlink),
+            ("hard link target outside the directory", &hard_link),
+        ];
+        for (what, entries) in cases {
+            // `dist` sits inside `out`, so `dist/sub/../../marker` would land at `out/marker`.
+            let out = tempfile::tempdir().unwrap();
+            let err = write_dist(entries, &out.path().join("dist"))
+                .err()
+                .unwrap_or_else(|| panic!("{}: extraction should have been refused", what));
+            let msg = err.to_string();
+            assert!(msg.contains("refusing"), "{}: {}", what, msg);
+            assert!(
+                !out.path().join("marker").exists(),
+                "{}: nothing may be written outside the extracted directory",
+                what
+            );
+            assert!(!out.path().join("dist/link").exists(), "{}: link", what);
+        }
+        assert_eq!(std::fs::read(&marker).unwrap(), b"outside");
     }
 }
