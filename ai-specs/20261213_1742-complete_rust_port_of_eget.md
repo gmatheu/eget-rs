@@ -53,9 +53,11 @@ in future work:
   force a bool **on**; `None` (unpassed) defers to config. This matches Go's
   `*bool` flag semantics. The library `CliOptions` still accepts an explicit
   `Some(false)` to force a value off for programmatic callers.
-- **Scope boundary:** `--source` and `--download-all` are rejected with
+- **Scope boundary:** `--source` and `--download-all` were rejected with
   `eget-rs: --download-all and --source are not yet supported in the Rust port`
-  and exit code 2. Do not implement them here.
+  and exit code 2. `--download-all` was implemented later, see
+  [20261213_2300-download_all.md](20261213_2300-download_all.md). `--source`
+  is still rejected.
 
 ## Implementation
 
@@ -123,7 +125,7 @@ step):
   `--interactive`, `-r/--remove`, `-v/--version` → `eget-rs version …`,
   `-D/--download-all`, `-k/--disable-ssl`, `--tui`); routing order =
   version → config → rate → list-installed → upgrade-all → reject
-  source/download-all → tui → remove → install; `user_select` prompt
+  source → download-all → tui → remove → install; `user_select` prompt
   (`(1) …`, `Enter selection number:`); `Error::NoUpgrade` prints
   `<target>: <err>` and exits 0.
 - `scripts/smoke.sh` — live e2e smoke; **isolates `HOME`/`XDG_CONFIG_HOME` to a
