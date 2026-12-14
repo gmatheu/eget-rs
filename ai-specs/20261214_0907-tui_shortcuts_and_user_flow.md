@@ -67,9 +67,17 @@ The footer of every screen shows this list.
 |---|---|
 |`src/tui.rs`|`PickerModel::update` is one ordered `match` on the key code. The `searching` field is removed. `cursor_page`, `cursor_home` and `cursor_end` are added. `view` always prints the `Search:` line and the new footer. `run_picker` returns an `Option`. `tui_select` and `tui_menu` return early on quit.|
 
-`run_search_picker` is unchanged. It already refreshed its candidates when
-the query changed, so the install screen now accepts typing as soon as it
-opens.
+The install screen accepts typing as soon as it opens.
+
+The install search waits for a pause of 300 ms (`SEARCH_DELAY`) before it
+queries GitHub. `wait_for_typing_pause` shows the typed query and keeps
+reading keys until no key arrives for that long, so one search runs per pause
+instead of one per keystroke. A key that changes the query restarts the wait.
+An exact `owner/repo` query and an empty query are resolved at once, because
+they need no request.
+
+`enter` during the wait looks the current query up first and then picks from
+that list, because the list on screen is from the previous query.
 
 The headers are `Choose an action:`, `Install:`, `Check for updates:` and
 `Remove:`.
@@ -91,15 +99,26 @@ The headers are `Choose an action:`, `Install:`, `Check for updates:` and
 - **Pseudo-terminal, with network:** on the install screen, the query
   `zyedidia/eget` shows one candidate, `space` marks it, `esc` clears the
   query and a second `esc` exits with code 0.
+- **Search delay, measured in a pseudo-terminal with the same script on the
+  binary before and after the delay:** typing `zyedidia/eget` in one burst
+  showed its candidate after 6323 ms before and 106 ms after. Before, every
+  prefix of the query ran a search. For the query `zy`, which needs a search,
+  the results showed after 442 ms before and 752 ms after: the pause of
+  300 ms comes first.
+- **`enter` during the wait:** typing `zy` and pressing `enter` 50 ms later
+  installed the first result of the search for `zy`, the same package that
+  the binary without the delay installed when `enter` came after the search.
+  This ran with an isolated `HOME` and `EGET_BIN`.
+- **No unit test covers the delay.** It reads terminal events and waits on a
+  clock, which `cargo test` cannot drive; the pseudo-terminal runs are the
+  evidence.
 - **Not exercised in a terminal by this change:** the bulk upgrade and remove
   screens, because they need installed packages. They share `tui_select`,
   `run_picker` and `PickerModel::update` with the menu, which was exercised.
 
 ## Known limits
 
-- **The install search runs one GitHub request per keystroke.** Each key
-  event changes the query and `run_search_picker` searches before the next
-  redraw, so a fast typist waits for a search of every prefix of the query.
-  An exact `owner/repo` query skips the search. This was already the case
-  before the change.
+- **A search waits for a pause in typing.** Results of a search appear at
+  least 300 ms after the last keystroke. The search itself still blocks the
+  screen while it runs, as before.
 - **A query cannot contain a space**, because `space` toggles the selection.

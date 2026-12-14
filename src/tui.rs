@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::io::IsTerminal;
+use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
@@ -342,7 +343,81 @@ fn search_repos(client: &Client, query: &str) -> Vec<Item> {
         .unwrap_or_default()
 }
 
-/// Live-search picker: candidates refresh as the query changes. Returns the
+/// How long typing must pause before the install search queries GitHub.
+const SEARCH_DELAY: Duration = Duration::from_millis(300);
+
+/// An exact `owner/repo` query is its own only candidate and needs no search.
+fn is_exact_query(q: &str) -> bool {
+    q.matches('/').count() == 1 && !q.contains(' ')
+}
+
+/// The candidates of the current query: nothing, one exact match, or a search.
+fn candidates_for(client: &Client, model: &PickerModel) -> Vec<Item> {
+    let q = model.query.trim().to_string();
+    if q.is_empty() {
+        Vec::new()
+    } else if is_exact_query(&q) {
+        vec![Item {
+            key: q.clone(),
+            label: q.clone(),
+        }]
+    } else {
+        search_repos(client, &q)
+    }
+}
+
+fn refresh(client: &Client, model: &mut PickerModel, last_query: &mut String) {
+    *last_query = model.query.clone();
+    let items = candidates_for(client, model);
+    model.set_items(items);
+}
+
+/// The keys of the picked rows: the checked rows, or the row under the cursor
+/// when none is checked.
+fn picked(model: &PickerModel) -> Vec<String> {
+    let idxs = model.selected_indices();
+    if idxs.is_empty() {
+        return model
+            .cursor_index()
+            .map(|i| model.items[i].key.clone())
+            .into_iter()
+            .collect();
+    }
+    idxs.into_iter()
+        .filter_map(|i| model.items.get(i))
+        .map(|it| it.key.clone())
+        .collect()
+}
+
+/// After the query changes, show it and keep reading keys until typing pauses
+/// for `SEARCH_DELAY`, so one search runs per pause instead of one per keystroke.
+/// Returns `None` when the pause has elapsed, or the flow of a key that confirms
+/// or quits. A key that changes the query again returns `Continue`, which
+/// restarts the wait.
+fn wait_for_typing_pause(term: &mut Term, model: &mut PickerModel) -> Result<Option<Flow>> {
+    draw(term, model)?;
+    loop {
+        if !event::poll(SEARCH_DELAY).map_err(|e| msg(e.to_string()))? {
+            return Ok(None);
+        }
+        let Ok(Event::Key(key)) = event::read() else {
+            continue;
+        };
+        if !is_press(key) {
+            continue;
+        }
+        let before = model.query.clone();
+        let flow = model.update(key);
+        draw(term, model)?;
+        match flow {
+            Flow::Continue if model.query != before => return Ok(Some(Flow::Continue)),
+            Flow::Continue => {}
+            flow => return Ok(Some(flow)),
+        }
+    }
+}
+
+/// Live-search picker: candidates refresh after typing pauses. Returns the
 /// selected `owner/repo` keys. An exact `owner/repo` query is a single candidate.
 pub fn run_search_picker(client: &Client, model: &mut PickerModel) -> Vec<String> {
     if !std::io::stdout().is_terminal() {
@@ -358,21 +433,28 @@ pub fn run_search_picker(client: &Client, model: &mut PickerModel) -> Vec<String
     };
     let mut last_query = model.query.clone();
     let outcome: Result<Vec<String>> = loop {
-        // Refresh candidates when the query changes.
         if model.query != last_query {
-            last_query = model.query.clone();
-            let q = model.query.trim().to_string();
-            let items = if q.is_empty() {
-                Vec::new()
-            } else if q.matches('/').count() == 1 && !q.contains(' ') {
-                vec![Item {
-                    key: q.clone(),
-                    label: q.clone(),
-                }]
-            } else {
-                search_repos(client, &q)
-            };
-            model.set_items(items);
+            // Only a search waits for a pause in typing; an exact match or an
+            // empty query is resolved at once.
+            let q = model.query.trim();
+            if !q.is_empty() && !is_exact_query(q) {
+                let waited = match wait_for_typing_pause(&mut term, model) {
+                    Ok(waited) => waited,
+                    Err(e) => break Err(e),
+                };
+                match waited {
+                    None => {}
+                    Some(Flow::Continue) => continue,
+                    Some(Flow::Quit) => break Ok(Vec::new()),
+                    Some(Flow::Confirm) => {
+                        // The list on screen is from the previous query: look
+                        // the current one up before picking from it.
+                        refresh(client, model, &mut last_query);
+                        break Ok(picked(model));
+                    }
+                }
+            }
+            refresh(client, model, &mut last_query);
         }
         if let Err(e) = draw(&mut term, model) {
             break Err(e);
@@ -380,18 +462,7 @@ pub fn run_search_picker(client: &Client, model: &mut PickerModel) -> Vec<String
         match event::read() {
             Ok(Event::Key(key)) if is_press(key) => match model.update(key) {
                 Flow::Continue => {}
-                Flow::Confirm => {
-                    let idxs = model.selected_indices();
-                    if idxs.is_empty() {
-                        let key = model.cursor_index().map(|i| model.items[i].key.clone());
-                        break Ok(key.into_iter().collect());
-                    }
-                    break Ok(idxs
-                        .into_iter()
-                        .filter_map(|i| model.items.get(i))
-                        .map(|it| it.key.clone())
-                        .collect());
-                }
+                Flow::Confirm => break Ok(picked(model)),
                 Flow::Quit => break Ok(Vec::new()),
             },
             Ok(_) => {}
@@ -400,10 +471,7 @@ pub fn run_search_picker(client: &Client, model: &mut PickerModel) -> Vec<String
     };
     let _ = leave_terminal(&mut term);
     match outcome {
-        Ok(keys) => {
-            // Map cursor-only picks back to keys as well.
-            keys
-        }
+        Ok(keys) => keys,
         Err(e) => {
             eprintln!("Warning: interactive selection failed ({})", e);
             Vec::new()
