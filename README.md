@@ -49,7 +49,18 @@ eget-rs --tui
 
 ## Install
 
-Download an archive from a [GitHub release](https://github.com/gmatheu/eget-rs/releases):
+Install the latest release with one command on Linux or macOS:
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/gmatheu/eget-rs/main/scripts/install.sh)"
+```
+
+The script downloads the archive for your machine, checks it against the
+`.sha256` file of the release, and moves the binary to `~/.local/bin`, or to
+`/usr/local/bin` when only that directory is writable. Set `EGET_INSTALL_DIR`
+to choose another directory and `EGET_RS_TAG` to install a given release.
+
+Or download an archive from a [GitHub release](https://github.com/gmatheu/eget-rs/releases):
 
 | Asset | System |
 |---|---|
