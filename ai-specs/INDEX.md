@@ -12,3 +12,4 @@ This directory contains specifications of features and improvements implemented 
 | 2026-12-13 | Install script and crates.io metadata | [20261213_2232-install_script_and_crate_metadata.md](./20261213_2232-install_script_and_crate_metadata.md) |
 | 2026-12-13 | Detection corpus and detector fixes | [20261213_2250-detection_corpus_and_detector_fixes.md](./20261213_2250-detection_corpus_and_detector_fixes.md) |
 | 2026-12-13 | `--download-all`: install every package in the config file | [20261213_2300-download_all.md](./20261213_2300-download_all.md) |
+| 2026-12-14 | Pre-release of `main` | [20261214_0934-dev_release.md](./20261214_0934-dev_release.md) |
