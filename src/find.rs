@@ -55,7 +55,7 @@ impl GithubAssetFinder {
             .collect()
     }
 
-    fn find_match(&self, tag: &str) -> Result<Vec<String>> {
+    fn find_match(&self, tag: &str) -> Result<Release> {
         for page in 1.. {
             let url = format!(
                 "https://api.github.com/repos/{}/releases?page={}",
@@ -75,16 +75,17 @@ impl GithubAssetFinder {
             }
             let body = resp.bytes()?;
             let releases: Vec<Release> = serde_json::from_slice(&body)?;
-            for r in &releases {
+            let last_page = releases.len() < 30;
+            for r in releases {
                 if !self.prerelease && r.prerelease {
                     continue;
                 }
                 let fresh = self.min_time.is_none_or(|mt| r.created_at >= mt);
                 if r.tag_name.contains(tag) && fresh {
-                    return Ok(Self::asset_urls(r));
+                    return Ok(r);
                 }
             }
-            if releases.len() < 30 {
+            if last_page {
                 break;
             }
         }
@@ -92,8 +93,10 @@ impl GithubAssetFinder {
     }
 }
 
-impl Finder for GithubAssetFinder {
-    fn find(&self) -> Result<Vec<String>> {
+impl GithubAssetFinder {
+    /// The release this finder points at; `Error::NoUpgrade` when it is older
+    /// than `min_time`.
+    pub fn find_release(&self) -> Result<Release> {
         let mut tag = self.tag.clone();
         if self.prerelease && tag == "latest" {
             tag = format!("tags/{}", self.get_latest_tag()?);
@@ -138,7 +141,13 @@ impl Finder for GithubAssetFinder {
                 return Err(Error::NoUpgrade);
             }
         }
-        Ok(Self::asset_urls(&release))
+        Ok(release)
+    }
+}
+
+impl Finder for GithubAssetFinder {
+    fn find(&self) -> Result<Vec<String>> {
+        Ok(Self::asset_urls(&self.find_release()?))
     }
 }
 

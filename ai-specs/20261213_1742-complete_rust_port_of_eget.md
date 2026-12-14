@@ -106,7 +106,7 @@ step):
   `--all`); `record_installation` / `remove_installed` / `list_installed` /
   `render_installed` (Go `%v`-style option formatting).
 - `src/update.rs` — `check_for_upgrade` (min-time from the installed binary's
-  mtime + release date), `get_latest_tag`, `options_from_table`,
+  mtime + release date), `options_from_table`,
   `perform_upgrade` (**in-process** through the shared `install` pipeline, no
   subprocess re-exec), `update_installed_record`, `execute_upgrades`,
   `upgrade_all`, `check_github_token_status`, `render_upgrade_results`.
