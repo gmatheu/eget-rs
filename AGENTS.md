@@ -86,9 +86,9 @@ to avoid the 60 requests-per-hour limit for unauthenticated clients. The script
 installs into a temporary `HOME` and leaves your real state alone.
 
 For a change to the terminal UI, also run `eget-rs --tui` in a real terminal
-and exercise the keys: `/` filters, `space` toggles, `enter` confirms the
-filter, `ctrl+d` runs the action, `esc` or `q` exits. `cargo test` covers only
-the list model, not the rendering.
+and exercise the keys: typing filters, `space` toggles, `enter` runs the
+action, `esc` clears the search and exits when the search is empty, `ctrl+c`
+exits. `cargo test` covers only the list model, not the rendering.
 
 Unit tests sit in the module they cover. Add a test for a new rule or a bug
 fix, next to the existing ones.

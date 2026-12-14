@@ -47,7 +47,6 @@ pub struct PickerModel {
     pub filtered: Vec<usize>,
     pub cursor: usize,
     pub selected: HashSet<usize>,
-    pub searching: bool,
     pub action_label: String,
     done: bool,
 }
@@ -61,7 +60,6 @@ impl PickerModel {
             filtered,
             cursor: 0,
             selected: HashSet::new(),
-            searching: false,
             action_label: action_label.to_string(),
             done: false,
         }
@@ -91,9 +89,7 @@ impl PickerModel {
             scored.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
             self.filtered = scored.into_iter().map(|(i, _)| i).collect();
         }
-        if self.cursor >= self.filtered.len() {
-            self.cursor = self.filtered.len().saturating_sub(1);
-        }
+        self.cursor = 0;
     }
 
     fn cursor_up(&mut self) {
@@ -105,6 +101,20 @@ impl PickerModel {
         if self.cursor + 1 < self.filtered.len() {
             self.cursor += 1;
         }
+    }
+    fn cursor_page(&mut self, down: bool) {
+        let last = self.filtered.len().saturating_sub(1);
+        self.cursor = if down {
+            self.cursor.saturating_add(10).min(last)
+        } else {
+            self.cursor.saturating_sub(10)
+        };
+    }
+    fn cursor_home(&mut self) {
+        self.cursor = 0;
+    }
+    fn cursor_end(&mut self) {
+        self.cursor = self.filtered.len().saturating_sub(1);
     }
     fn toggle(&mut self) {
         if let Some(&idx) = self.filtered.get(self.cursor) {
@@ -133,83 +143,88 @@ impl PickerModel {
         v
     }
 
-    /// Drive the model with one key event. Mirrors the Go `packageSelectModel`.
+    /// Drive the model with one key event. Typing filters, `enter` confirms, `esc` clears or quits.
     pub fn update(&mut self, key: KeyEvent) -> Flow {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-
-        // '/' enters search mode (only when not already searching).
-        if key.code == KeyCode::Char('/') && !self.searching {
-            self.searching = true;
-            self.cursor = 0;
-            return Flow::Continue;
-        }
-        // ctrl+c quits in either mode.
-        if key.code == KeyCode::Char('c') && ctrl {
-            self.done = true;
-            return Flow::Quit;
-        }
-
-        if self.searching {
-            match key.code {
-                KeyCode::Esc => {
-                    self.searching = false;
-                    self.query.clear();
-                    self.apply_filter();
-                }
-                KeyCode::Enter => {
-                    self.searching = false;
-                    self.cursor = 0;
-                }
-                KeyCode::Up => self.cursor_up(),
-                KeyCode::Down => self.cursor_down(),
-                KeyCode::Char(' ') => self.toggle(),
-                KeyCode::Char(c) if !ctrl => {
-                    self.query.push(c);
-                    self.apply_filter();
-                }
-                _ => {}
-            }
-            return Flow::Continue;
-        }
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
 
         match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => {
+            KeyCode::Char('c') if ctrl => {
                 self.done = true;
                 Flow::Quit
             }
-            KeyCode::Enter | KeyCode::Char(' ') => {
-                self.toggle();
+            KeyCode::Char('u') if ctrl => {
+                self.query.clear();
+                self.apply_filter();
                 Flow::Continue
             }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.cursor_up();
-                Flow::Continue
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.cursor_down();
-                Flow::Continue
-            }
-            KeyCode::Char('a') => {
+            KeyCode::Char('a') if ctrl => {
                 self.select_all();
                 Flow::Continue
             }
-            KeyCode::Char('n') => {
+            KeyCode::Char('n') if ctrl => {
                 self.select_none();
                 Flow::Continue
             }
-            KeyCode::Char('d') if ctrl => {
+            KeyCode::Enter => {
                 self.done = true;
                 Flow::Confirm
+            }
+            KeyCode::Esc => {
+                if self.query.is_empty() {
+                    self.done = true;
+                    Flow::Quit
+                } else {
+                    self.query.clear();
+                    self.apply_filter();
+                    Flow::Continue
+                }
+            }
+            KeyCode::Backspace => {
+                self.query.pop();
+                self.apply_filter();
+                Flow::Continue
+            }
+            KeyCode::Up => {
+                self.cursor_up();
+                Flow::Continue
+            }
+            KeyCode::Down => {
+                self.cursor_down();
+                Flow::Continue
+            }
+            KeyCode::PageUp => {
+                self.cursor_page(false);
+                Flow::Continue
+            }
+            KeyCode::PageDown => {
+                self.cursor_page(true);
+                Flow::Continue
+            }
+            KeyCode::Home => {
+                self.cursor_home();
+                Flow::Continue
+            }
+            KeyCode::End => {
+                self.cursor_end();
+                Flow::Continue
+            }
+            KeyCode::Char(' ') => {
+                self.toggle();
+                Flow::Continue
+            }
+            KeyCode::Char(c) if !ctrl && !alt => {
+                self.query.push(c);
+                self.apply_filter();
+                Flow::Continue
             }
             _ => Flow::Continue,
         }
     }
 
     pub fn view(&self) -> String {
-        let mut s = format!("Select packages to {}:\n\n", self.action_label);
-        if self.searching {
-            s.push_str(&format!("Search: {}\n", self.query));
-        }
+        let mut s = format!("{}:\n\n", self.action_label);
+        s.push_str(&format!("Search: {}\n", self.query));
         for (i, &idx) in self.filtered.iter().enumerate() {
             let cursor = if self.cursor == i { ">" } else { " " };
             let checkbox = if self.selected.contains(&idx) {
@@ -223,12 +238,8 @@ impl PickerModel {
             ));
         }
         s.push('\n');
-        if self.searching {
-            s.push_str("↑/↓: navigate • space: toggle • enter: keep filter • esc: clear filter\n");
-        } else {
-            s.push_str("↑/↓ or j/k: navigate • /: search • space/enter: toggle • a: select all • n: select none\n");
-            s.push_str("ctrl+d: confirm • q/esc: quit\n");
-        }
+        s.push_str("↑/↓: navigate • pgup/pgdn: page • home/end: first/last • space: select • enter: confirm\n");
+        s.push_str("ctrl+a: select all • ctrl+n: select none • ctrl+u: clear search • esc: clear search / quit • ctrl+c: quit\n");
         s
     }
 }
@@ -261,11 +272,12 @@ fn is_press(key: KeyEvent) -> bool {
     key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat
 }
 
-/// Run the static-item picker; returns selected indices (empty = quit).
-pub fn run_picker(model: &mut PickerModel) -> Vec<usize> {
+/// Run the static-item picker; returns `Some(selected indices)` on confirm
+/// (`None` = quit or error).
+pub fn run_picker(model: &mut PickerModel) -> Option<Vec<usize>> {
     if !std::io::stdout().is_terminal() {
         eprintln!("Warning: not running in interactive terminal, proceeding with all packages");
-        return (0..model.items.len()).collect();
+        return Some((0..model.items.len()).collect());
     }
     let mut term = match enter_terminal() {
         Ok(t) => t,
@@ -274,7 +286,7 @@ pub fn run_picker(model: &mut PickerModel) -> Vec<usize> {
                 "Warning: interactive selection failed ({}), proceeding with all packages",
                 e
             );
-            return (0..model.items.len()).collect();
+            return Some((0..model.items.len()).collect());
         }
     };
     let outcome = loop {
@@ -284,8 +296,8 @@ pub fn run_picker(model: &mut PickerModel) -> Vec<usize> {
         match event::read() {
             Ok(Event::Key(key)) if is_press(key) => match model.update(key) {
                 Flow::Continue => {}
-                Flow::Confirm => break Ok(model.selected_indices()),
-                Flow::Quit => break Ok(Vec::new()),
+                Flow::Confirm => break Ok(Some(model.selected_indices())),
+                Flow::Quit => break Ok(None),
             },
             Ok(_) => {}
             Err(e) => break Err(msg(e.to_string())),
@@ -416,7 +428,9 @@ pub fn tui_select(candidates: Vec<UpgradeCandidate>, action: &str) -> Vec<Upgrad
         })
         .collect();
     let mut model = PickerModel::new(items, action);
-    let chosen = run_picker(&mut model);
+    let Some(chosen) = run_picker(&mut model) else {
+        return Vec::new();
+    };
     chosen
         .into_iter()
         .filter_map(|i| candidates.get(i).cloned())
@@ -426,13 +440,13 @@ pub fn tui_select(candidates: Vec<UpgradeCandidate>, action: &str) -> Vec<Upgrad
 /// Upgrade selected packages (picker over all installed, then execute).
 pub fn tui_upgrade_all(dry_run: bool) -> Vec<UpgradeResult> {
     let candidates = all_candidates();
-    let selected = tui_select(candidates, "check for updates");
+    let selected = tui_select(candidates, "Check for updates");
     execute_upgrades(selected, dry_run)
 }
 
 /// Interactive install: search GitHub, multi-select, install each.
 pub fn tui_install(client: &Client) -> Vec<InstallOutcome> {
-    let mut model = PickerModel::new(Vec::new(), "install");
+    let mut model = PickerModel::new(Vec::new(), "Install");
     let repos = run_search_picker(client, &mut model);
     let mut outcomes = Vec::new();
     for repo in repos {
@@ -447,7 +461,7 @@ pub fn tui_install(client: &Client) -> Vec<InstallOutcome> {
 /// Interactive remove: multi-select installed packages, remove each.
 pub fn tui_remove() -> Vec<String> {
     let candidates = all_candidates();
-    let selected = tui_select(candidates, "remove");
+    let selected = tui_select(candidates, "Remove");
     let mut removed = Vec::new();
     for cand in selected {
         for f in &cand.entry.extracted_files {
@@ -474,8 +488,10 @@ pub fn tui_menu(client: &Client) {
             label: a.to_string(),
         })
         .collect();
-    let mut model = PickerModel::new(items, "select an action");
-    let mut chosen = run_picker(&mut model);
+    let mut model = PickerModel::new(items, "Choose an action");
+    let Some(mut chosen) = run_picker(&mut model) else {
+        return;
+    };
     if chosen.is_empty() {
         chosen = model.cursor_index().into_iter().collect();
     }
@@ -507,6 +523,9 @@ mod tests {
     fn ctrl(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
     }
+    fn alt(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT)
+    }
 
     fn new_model() -> PickerModel {
         let items = ["junegunn/fzf", "zyedidia/eget", "jqlang/jq"]
@@ -516,58 +535,78 @@ mod tests {
                 label: s.to_string(),
             })
             .collect();
-        PickerModel::new(items, "check for updates")
+        PickerModel::new(items, "Check for updates")
     }
 
     #[test]
-    fn search_typing_accepts_jk() {
+    fn typing_filters_without_slash() {
         let mut m = new_model();
-        m.update(key(KeyCode::Char('/')));
-        m.update(ch('j'));
-        m.update(ch('k'));
-        assert_eq!(m.query, "jk");
-    }
-
-    #[test]
-    fn search_filters_as_you_type() {
-        let mut m = new_model();
-        m.update(key(KeyCode::Char('/')));
         for c in "eget".chars() {
             m.update(ch(c));
         }
+        assert_eq!(m.query, "eget");
         assert_eq!(m.filtered, vec![1]);
+        assert_eq!(m.cursor, 0);
     }
 
     #[test]
-    fn enter_keeps_filter_applied() {
+    fn slash_is_typed_not_a_mode_switch() {
         let mut m = new_model();
-        m.update(key(KeyCode::Char('/')));
+        m.update(ch('/'));
+        assert_eq!(m.query, "/");
+    }
+
+    #[test]
+    fn backspace_edits_query() {
+        let mut m = new_model();
+        for c in "eget".chars() {
+            m.update(ch(c));
+        }
+        m.update(key(KeyCode::Backspace));
+        assert_eq!(m.query, "ege");
+    }
+
+    #[test]
+    fn ctrl_u_clears_query() {
+        let mut m = new_model();
+        for c in "eget".chars() {
+            m.update(ch(c));
+        }
+        m.update(ctrl('u'));
+        assert_eq!(m.query, "");
+        assert_eq!(m.filtered, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn alt_char_is_not_typed() {
+        let mut m = new_model();
+        m.update(alt('x'));
+        assert_eq!(m.query, "");
+    }
+
+    #[test]
+    fn esc_clears_then_quits() {
+        let mut m = new_model();
         m.update(ch('z'));
         m.update(ch('y'));
-        m.update(key(KeyCode::Enter));
-        assert!(!m.searching);
-        let view = m.view();
-        assert!(!view.contains("junegunn/fzf"), "view:\n{}", view);
-        assert!(!view.contains("jqlang/jq"), "view:\n{}", view);
-        assert!(view.contains("zyedidia/eget"), "view:\n{}", view);
+        assert_eq!(m.update(key(KeyCode::Esc)), Flow::Continue);
+        assert_eq!(m.query, "");
+        assert_eq!(m.filtered, vec![0, 1, 2]);
+        assert_eq!(m.update(key(KeyCode::Esc)), Flow::Quit);
     }
 
     #[test]
-    fn selection_maps_through_filtered_after_search() {
+    fn enter_confirms_and_ctrl_d_does_not() {
         let mut m = new_model();
-        m.update(key(KeyCode::Char('/')));
-        m.update(ch('z'));
-        m.update(ch('y'));
-        m.update(key(KeyCode::Enter));
-        // only zyedidia/eget (index 1) is visible; toggle it.
-        m.update(key(KeyCode::Enter));
-        assert_eq!(m.selected_indices(), vec![1]);
+        assert_eq!(m.update(key(KeyCode::Enter)), Flow::Confirm);
+        let mut m = new_model();
+        assert_eq!(m.update(ctrl('d')), Flow::Continue);
+        assert_eq!(m.query, "");
     }
 
     #[test]
-    fn space_toggles_in_search_mode() {
+    fn space_toggles_through_filter() {
         let mut m = new_model();
-        m.update(key(KeyCode::Char('/')));
         m.update(ch('z'));
         m.update(ch('y'));
         m.update(ch(' '));
@@ -575,29 +614,53 @@ mod tests {
     }
 
     #[test]
-    fn esc_clears_filter() {
+    fn ctrl_a_and_ctrl_n_select_visible() {
         let mut m = new_model();
-        m.update(key(KeyCode::Char('/')));
         m.update(ch('z'));
-        m.update(ch('y'));
-        m.update(key(KeyCode::Esc));
-        assert!(!m.searching);
-        assert_eq!(m.query, "");
-        let view = m.view();
-        for repo in ["junegunn/fzf", "zyedidia/eget", "jqlang/jq"] {
-            assert!(view.contains(repo), "view:\n{}", view);
-        }
+        m.update(ctrl('a'));
+        assert_eq!(m.selected_indices(), vec![0, 1]);
+        m.update(ctrl('n'));
+        assert!(m.selected_indices().is_empty());
     }
 
     #[test]
-    fn select_all_and_none_and_quit() {
+    fn typing_does_not_toggle_or_quit() {
         let mut m = new_model();
-        m.update(ch('a'));
-        assert_eq!(m.selected_indices(), vec![0, 1, 2]);
-        m.update(ch('n'));
-        assert!(m.selected_indices().is_empty());
-        assert_eq!(m.update(ctrl('d')), Flow::Confirm);
+        for c in "qanj".chars() {
+            assert_eq!(m.update(ch(c)), Flow::Continue);
+            assert!(m.selected_indices().is_empty());
+        }
+        assert_eq!(m.query, "qanj");
+    }
+
+    #[test]
+    fn paging_and_home_end() {
         let mut m = new_model();
-        assert_eq!(m.update(ch('q')), Flow::Quit);
+        m.update(key(KeyCode::PageDown));
+        assert_eq!(m.cursor, 2);
+        m.update(key(KeyCode::PageUp));
+        assert_eq!(m.cursor, 0);
+        m.update(key(KeyCode::End));
+        assert_eq!(m.cursor, 2);
+        m.update(key(KeyCode::Home));
+        assert_eq!(m.cursor, 0);
+
+        let mut big = PickerModel::new(
+            (0..25)
+                .map(|i| Item {
+                    key: format!("item{i}"),
+                    label: format!("item{i}"),
+                })
+                .collect(),
+            "Check for updates",
+        );
+        big.update(key(KeyCode::PageDown));
+        assert_eq!(big.cursor, 10);
+    }
+
+    #[test]
+    fn ctrl_c_quits() {
+        let mut m = new_model();
+        assert_eq!(m.update(ctrl('c')), Flow::Quit);
     }
 }
