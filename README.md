@@ -39,6 +39,8 @@ eget-rs --tui
   archives.
 - Verify a download with `--verify-sha256 <hash>`, or against a sibling
   `.sha256` / `.sha256sum` asset when the release provides one.
+- Require a minisign signature made with a pinned public key, with
+  `--verify-key <key>`.
 - Record installs and use them for `--list-installed`, `--upgrade-all`, and
   `--remove`.
 - A fuzzy-search terminal UI for install, bulk upgrade, and remove.
@@ -89,6 +91,7 @@ eget-rs [OPTIONS] TARGET
 | `--upgrade-only` | Download only if the release is newer than the installed one. |
 | `--sha256` | Print the SHA-256 hash of the downloaded asset. |
 | `--verify-sha256 <HASH>` | Fail unless the downloaded asset has this SHA-256 hash. |
+| `--verify-key <KEY>` | Require a minisign signature by this public key. `KEY` is a `minisign.pub` file, a URL to one, or the base64 key. |
 | `-q, --quiet` | Print only essential output. |
 | `--dry-run` | Report what would happen without changing anything. |
 | `-r, --remove` | Remove `TARGET` from `$EGET_BIN` or the current directory. |
@@ -114,6 +117,30 @@ Without a token, the GitHub API allows 60 requests per hour.
 
 Installed packages are recorded in `~/.eget.installed.toml`, or in
 $XDG_CONFIG_HOME/eget/installed.toml when that file does not exist.
+
+## Signature verification
+
+A checksum file that ships with a release proves a download was not corrupted.
+It does not prove who published the release. `--verify-key` pins the public
+key of a project:
+
+```sh
+eget-rs --verify-key ~/keys/dog.minisign.pub ogham/dog
+```
+
+The release must then contain a minisign signature, `<asset>.minisig` or
+`<checksum file>.minisig`, made with the matching private key. A missing
+signature, another key, or a changed file stops the install.
+
+The key can also be set per repository in the config file, so `--upgrade-all`
+checks upgrades as well:
+
+```toml
+["ogham/dog"]
+verify_key = "RWQ..."
+```
+
+Without a pinned key, installs behave as before.
 
 ## Development
 
