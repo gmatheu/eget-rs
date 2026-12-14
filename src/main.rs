@@ -5,7 +5,7 @@ use std::io::IsTerminal;
 use clap::Parser;
 
 use eget_rs::config::{effective_options, load_config, CliOptions};
-use eget_rs::error::{Error, Result};
+use eget_rs::error::{msg, Error, Result};
 use eget_rs::http::{format_rate_limit, Client};
 use eget_rs::install::{
     install, list_installed, no_terminal_error, remove_installed, render_installed,
@@ -13,6 +13,7 @@ use eget_rs::install::{
 use eget_rs::tui::tui_menu;
 use eget_rs::update::{check_github_token_status, render_upgrade_results, upgrade_all};
 
+use eget_rs::download_all::{download_all, render_download_all};
 #[derive(Parser)]
 #[command(
     name = "eget-rs",
@@ -140,10 +141,7 @@ fn user_select(choices: &[String]) -> Result<usize> {
         eprint!("Enter selection number: ");
         let mut line = String::new();
         match std::io::stdin().read_line(&mut line) {
-            Ok(0) => {
-                eprintln!("Error reading selection");
-                std::process::exit(1);
-            }
+            Ok(0) => return Err(msg("Error reading selection")),
             Ok(_) => match line.trim().parse::<usize>() {
                 Ok(n) if n >= 1 && n <= choices.len() => return Ok(n - 1),
                 Ok(n) => eprintln!("Invalid selection: {} is out of bounds", n),
@@ -221,9 +219,19 @@ fn main() {
         return;
     }
 
-    if cli.source || cli.download_all {
-        eprintln!("eget-rs: --download-all and --source are not yet supported in the Rust port");
+    if cli.source {
+        eprintln!("eget-rs: --source is not yet supported in the Rust port");
         std::process::exit(2);
+    }
+
+    if cli.download_all {
+        let mut select = |choices: &[String]| -> Result<usize> { user_select(choices) };
+        let results = download_all(&config, &cli_opts, cli.dry_run, &mut select);
+        print!("{}", render_download_all(&results, cli.dry_run));
+        if results.iter().any(|r| r.error.is_some()) {
+            std::process::exit(1);
+        }
+        return;
     }
 
     if cli.tui {

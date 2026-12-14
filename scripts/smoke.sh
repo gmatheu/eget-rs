@@ -88,5 +88,24 @@ grep -q -- "--asset <FILTER>" uv.log || fail "expected the error to suggest --as
 grep -q "linux-musl" uv.log || fail "expected the error to list the candidates: $(cat uv.log)"
 echo "ok: stops with a message that names the candidates"
 
+echo "== download-all =="
+cat > "$SCRATCH/many.toml" <<EOF
+[global]
+target = "$SCRATCH"
+
+["sharkdp/fd"]
+asset_filters = ["musl"]
+
+["jqlang/jq"]
+asset_filters = ["amd64"]
+EOF
+DL_OUT="$(EGET_CONFIG="$SCRATCH/many.toml" "$BIN" --download-all --dry-run --system linux/amd64 </dev/null 2>/dev/null)"
+echo "$DL_OUT" | grep -q "Summary: 2 would be installed, 0 errors" || fail "expected both packages in the report: $DL_OUT"
+echo "ok: download-all --dry-run names an asset for both packages"
+EGET_CONFIG="$SCRATCH/many.toml" "$BIN" --download-all --quiet --system linux/amd64 </dev/null >/dev/null 2>&1 || fail "download-all failed"
+must_file "fd"
+must_file "jq"
+echo "ok: download-all installed both packages without a terminal"
+
 echo
 echo "ALL TESTS PASS"

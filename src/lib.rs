@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod detect;
+pub mod download_all;
 pub mod error;
 pub mod extract;
 pub mod find;

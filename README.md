@@ -24,8 +24,8 @@ eget-rs --tui
   <https://github.com/gmatheu/eget>.
 - It is a Rust reimplementation of the Go tool's behavior; it shares no code
   with the original.
-- `--source` and `--download-all` are **not supported**. Either one exits with
-  code 2 and an explanatory message.
+- `--source` is **not supported**. It exits with code 2 and an explanatory
+  message.
 - Version `0.1.1-dev`. Interfaces and behavior may still change.
 
 ## Features
@@ -33,7 +33,8 @@ eget-rs --tui
 - Install from a `owner/repo` name, a GitHub URL, a direct asset URL, or a
   local archive.
 - Pick the right asset for the target OS and architecture, with a manual
-  prompt when several assets match.
+  prompt when several real builds match. Checksums, signatures, and system
+  packages in a release are not candidates.
 - Extract from `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz`, `.tar.xz`, `.txz`,
   `.tar.zst`, `.tar`, `.zip`, and single-file `.gz`, `.bz2`, `.xz`, `.zst`
   archives.
@@ -86,8 +87,9 @@ cargo build --release
 eget-rs [OPTIONS] TARGET
 ```
 
-`TARGET` is optional for `--tui`, `--rate`, `--list-installed`, and
-`--upgrade-all`. With no target and none of those flags, it prints the help.
+`TARGET` is optional for `--tui`, `--rate`, `--list-installed`,
+`--upgrade-all`, and `--download-all`. With no target and none of those flags,
+it prints the help.
 
 | Flag | Effect |
 |---|---|
@@ -108,6 +110,7 @@ eget-rs [OPTIONS] TARGET
 | `-r, --remove` | Remove `TARGET` from `$EGET_BIN` or the current directory. |
 | `--list-installed` | List installed packages. |
 | `--upgrade-all` | Upgrade every installed package that has a newer release. |
+| `--download-all` | Install every repository section of the config file. |
 | `--interactive` | Pick which packages to upgrade. |
 | `--tui` | Open the terminal UI menu (install, upgrade, remove). |
 | `--rate` | Show the GitHub API rate limit. |
@@ -153,6 +156,36 @@ verify_key = "RWQ..."
 
 Without a pinned key, installs behave as before.
 
+## Install everything in the config file
+
+Each section of the config file names a package and its options:
+
+```toml
+[global]
+target = "~/.local/bin"
+
+["sharkdp/fd"]
+asset_filters = ["musl"]
+
+["jqlang/jq"]
+asset_filters = ["amd64"]
+```
+
+`eget-rs --download-all` installs every section in one run, so the file can
+set up a new machine:
+
+```sh
+eget-rs --download-all --dry-run   # name the asset each package would download
+eget-rs --download-all
+```
+
+Packages install one after the other, in name order. A package that fails
+does not stop the others, and the exit code is 1 when at least one failed.
+Other flags on the command line, such as `--system` or `--to`, apply to every
+package after its own section. When several assets match, `eget-rs` asks which
+one to use, so a terminal is needed unless the section narrows the choice with
+`asset_filters`.
+
 ## Development
 
 ```sh
@@ -174,9 +207,19 @@ is. They use the local Cargo toolchain and run only when a Rust file is staged.
 `scripts/smoke.sh` downloads from real GitHub releases into a temporary
 directory and does not touch your real `~/.eget.installed.toml`.
 
+`tests/detection_corpus.rs` runs the asset detector over the asset names of
+75 real releases, without network access, and fails when fewer than 72% of
+them resolve to one asset. To see the ones that do not:
+
+```sh
+cargo test --test detection_corpus -- --nocapture
+```
+
 The design record for the port is in
 [`ai-specs/20261213_1742-complete_rust_port_of_eget.md`](ai-specs/20261213_1742-complete_rust_port_of_eget.md).
 It lists the places where this port deliberately differs from the Go tool.
+Later changes, including further differences from the Go tool, are recorded in
+[`ai-specs/INDEX.md`](ai-specs/INDEX.md).
 
 ## License
 
