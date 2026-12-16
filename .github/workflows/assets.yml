@@ -35,37 +35,40 @@ permissions:
   contents: read
 
 jobs:
+  targets:
+    name: Select the release targets
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          sparse-checkout: .github/release-targets.json
+
+      - name: Keep the targets of the requested platforms
+        id: select
+        shell: bash
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          if [[ "$PLATFORMS" != all && "$PLATFORMS" != linux ]]; then
+            echo "::error::platforms is '$PLATFORMS', not all or linux"
+            exit 1
+          fi
+          echo "matrix=$(jq --arg platforms "$PLATFORMS" \
+            '{include: [.[] | select($platforms == "all" or .goos == "linux")]}' \
+            .github/release-targets.json)" >> "$GITHUB_OUTPUT"
+
   assets:
+    needs: targets
     name: eget-rs ${{ matrix.goos }}/${{ matrix.goarch }}
     runs-on: ${{ matrix.os }}
-    # A skipped platform never asks for a runner.
-    if: inputs.platforms == 'all' || matrix.goos == 'linux'
     permissions:
       contents: write # upload assets to the release
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            goos: linux
-            goarch: amd64
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
-            goos: linux
-            goarch: arm64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            goos: darwin
-            goarch: arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            goos: darwin
-            goarch: amd64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            goos: windows
-            goarch: amd64
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     outputs:
       version: ${{ steps.version.outputs.version }}
     env:
