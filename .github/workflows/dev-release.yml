@@ -5,9 +5,11 @@ name: Dev release
 # checks are published.
 #
 #   1. `prepare` names the pre-release after the version `main` is at and the
-#      number of this run, `v0.1.1-dev.12` for run 12 of a `main` at
-#      `0.1.1-dev`, and opens it as a draft.
-#   2. `assets` builds the archives and uploads them to the draft.
+#      number of this run, `v0.2.1-dev.12` for run 12 of a `main` at
+#      `0.2.1-dev`, and opens it as a draft.
+#   2. `assets` builds the two Linux archives and uploads them to the draft.
+#      macOS and Windows archives are built for final releases only, because
+#      their runners are often unavailable (#22).
 #   3. `publish` makes the draft the pre-release, then deletes the
 #      pre-release of the previous run, with its tag.
 #
@@ -86,6 +88,7 @@ jobs:
     with:
       tag: ${{ needs.prepare.outputs.tag }}
       ref: ${{ github.event.workflow_run.head_sha }}
+      platforms: linux
 
   publish:
     name: Publish the pre-release

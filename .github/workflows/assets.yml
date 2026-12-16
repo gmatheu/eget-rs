@@ -7,6 +7,9 @@ name: Release assets
 # in the release tag, each with a sibling `.sha256` file that `eget-rs`
 # verifies against automatically.
 #
+# `platforms` selects which platforms are built: `all`, or `linux` for the two
+# Linux archives only.
+#
 # The tag must be `vX.Y.Z` or `vX.Y.Z-<pre>`. The release may be a draft.
 on:
   workflow_call:
@@ -19,6 +22,10 @@ on:
         description: Commit to build
         type: string
         required: true
+      platforms:
+        description: Platforms to build, all or linux
+        type: string
+        default: all
     outputs:
       version:
         description: The version that was built, without the leading v
@@ -31,6 +38,8 @@ jobs:
   assets:
     name: eget-rs ${{ matrix.goos }}/${{ matrix.goarch }}
     runs-on: ${{ matrix.os }}
+    # A skipped platform never asks for a runner.
+    if: inputs.platforms == 'all' || matrix.goos == 'linux'
     permissions:
       contents: write # upload assets to the release
     strategy:

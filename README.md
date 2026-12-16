@@ -83,6 +83,10 @@ replaced on every push to `main`. Its tag is `v<version>-dev.<run>`, such as
 EGET_RS_TAG=v0.2.1-dev.12 sh -c "$(curl -fsSL https://raw.githubusercontent.com/gmatheu/eget-rs/main/scripts/install.sh)"
 ```
 
+The pre-release holds the two Linux archives only. The macOS and Windows
+archives are built for final releases, see
+[#22](https://github.com/gmatheu/eget-rs/issues/22).
+
 Or build from source with a stable Rust toolchain:
 
 ```sh
