@@ -26,7 +26,7 @@ eget-rs --tui
   with the original.
 - `--source` is **not supported**. It exits with code 2 and an explanatory
   message.
-- Version `0.1.1-dev`. Interfaces and behavior may still change.
+- Version `0.2.1-dev`. Interfaces and behavior may still change.
 
 ## Features
 
@@ -73,6 +73,19 @@ Or download an archive from a [GitHub release](https://github.com/gmatheu/eget-r
 
 Each archive has a sibling `.sha256` asset, which `eget-rs` uses to verify the
 download, so `eget-rs gmatheu/eget-rs` installs `eget-rs` from its own release.
+
+The newest commit on `main` that passes CI is also published as a pre-release,
+replaced on every push to `main`. Its tag is `v<version>-dev.<run>`, such as
+`v0.2.1-dev.12`; find the current one on the
+[releases page](https://github.com/gmatheu/eget-rs/releases). To install it:
+
+```sh
+EGET_RS_TAG=v0.2.1-dev.12 sh -c "$(curl -fsSL https://raw.githubusercontent.com/gmatheu/eget-rs/main/scripts/install.sh)"
+```
+
+The pre-release holds the two Linux archives only. The macOS and Windows
+archives are built for final releases, see
+[#22](https://github.com/gmatheu/eget-rs/issues/22).
 
 Or build from source with a stable Rust toolchain:
 

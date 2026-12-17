@@ -67,9 +67,10 @@ them without a reason.
 |File|Responsibility|
 |---|---|
 |`.github/workflows/ci.yml`|Checks on push to `main`.|
-|`.github/workflows/release.yml`|`assets` job: five-target build matrix and upload. `bump` job: next development version on `main`.|
+|`.github/workflows/release.yml`|Calls `assets.yml`, then the `bump` job sets the next development version on `main`. The build matrix moved to `assets.yml` on 2026-12-14; see [20261214_0934-dev_release.md](./20261214_0934-dev_release.md).|
 |`scripts/set-version.sh`|Rewrites the version in `Cargo.toml`, `Cargo.lock`, and `README.md`.|
 |`scripts/next-dev-version.sh`|Prints the development version that follows a released one.|
+|`.github/workflows/assets.yml`|Reusable workflow: five-target build matrix, packaging, and upload to a release.|
 
 ### Release targets
 

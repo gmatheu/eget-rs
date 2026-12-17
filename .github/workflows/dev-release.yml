@@ -1,0 +1,121 @@
+name: Dev release
+
+# Keeps one pre-release up to date with `main`. It starts when the CI workflow
+# has passed for a commit pushed to `main`, so only commits that pass the
+# checks are published.
+#
+#   1. `prepare` names the pre-release after the version `main` is at and the
+#      number of this run, `v0.2.1-dev.12` for run 12 of a `main` at
+#      `0.2.1-dev`, and opens it as a draft.
+#   2. `assets` builds the two Linux archives and uploads them to the draft.
+#      macOS and Windows archives are built for final releases only, because
+#      their runners are often unavailable (#22).
+#   3. `publish` makes the draft the pre-release, then deletes the
+#      pre-release of the previous run, with its tag.
+#
+# The release stays a draft until every archive is uploaded, so a failed build
+# leaves the previous pre-release in place instead of a release with missing
+# archives.
+#
+# Install it with `EGET_RS_TAG=<tag> sh scripts/install.sh`.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Two commits pushed in a row produce two runs. They are queued, not
+# cancelled, so each one either replaces the pre-release or leaves it alone.
+concurrency:
+  group: dev-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Open the pre-release draft
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: write # open the draft release
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+
+      - name: Name the pre-release
+        id: release
+        shell: bash
+        run: |
+          version=$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)
+          # A `main` without a `-dev` version is being prepared for a final
+          # release. Nothing is built for it.
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev$ ]]; then
+            echo "::notice::main is at $version, not X.Y.Z-dev: no pre-release to build."
+            exit 0
+          fi
+          tag="v$version.${{ github.run_number }}"
+          # A rerun of this run reuses the tag: drop what the earlier attempt left.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+          cat > notes.md <<EOF
+          Pre-release built from [\`${SHA:0:7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$SHA) of \`main\` after CI passed.
+          It is replaced by the next commit pushed to \`main\`.
+          EOF
+          gh release create "$tag" \
+            --draft --prerelease \
+            --target "$SHA" \
+            --title "eget-rs $version.${{ github.run_number }}" \
+            --notes-file notes.md
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  assets:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    permissions:
+      contents: write # upload assets to the draft
+    uses: ./.github/workflows/assets.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+      ref: ${{ github.event.workflow_run.head_sha }}
+      platforms: linux
+
+  publish:
+    name: Publish the pre-release
+    needs: [prepare, assets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # publish the draft, delete the previous pre-release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - name: Publish
+        shell: bash
+        run: |
+          gh release edit "$TAG" --draft=false
+
+          # Delete every release this workflow made, except the one just
+          # published, with its tag. Drafts are included: a run that failed
+          # before publishing leaves one behind.
+          gh release list --limit 100 --json tagName,isDraft,isPrerelease \
+            | jq --arg keep "$TAG" -r '
+              .[]
+              | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-dev\\.[0-9]+$"))
+              | select(.tagName != $keep)
+              | select(.isDraft or .isPrerelease)
+              | .tagName
+            ' | while read -r stale; do
+              echo "Deleting $stale"
+              gh release delete "$stale" --yes --cleanup-tag
+            done

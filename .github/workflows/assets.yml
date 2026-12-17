@@ -1,0 +1,148 @@
+name: Release assets
+
+# Builds the archives of a release and uploads them to it. Called by
+# `release.yml` and `dev-release.yml`, so both publish the same files.
+#
+# One archive per platform, built with the crate version forced to the version
+# in the release tag, each with a sibling `.sha256` file that `eget-rs`
+# verifies against automatically.
+#
+# `platforms` selects which platforms are built: `all`, or `linux` for the two
+# Linux archives only.
+#
+# The tag must be `vX.Y.Z` or `vX.Y.Z-<pre>`. The release may be a draft.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to build for and upload to (vX.Y.Z or vX.Y.Z-<pre>)
+        type: string
+        required: true
+      ref:
+        description: Commit to build
+        type: string
+        required: true
+      platforms:
+        description: Platforms to build, all or linux
+        type: string
+        default: all
+    outputs:
+      version:
+        description: The version that was built, without the leading v
+        value: ${{ jobs.assets.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  targets:
+    name: Select the release targets
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          sparse-checkout: .github/release-targets.json
+
+      - name: Keep the targets of the requested platforms
+        id: select
+        shell: bash
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          if [[ "$PLATFORMS" != all && "$PLATFORMS" != linux ]]; then
+            echo "::error::platforms is '$PLATFORMS', not all or linux"
+            exit 1
+          fi
+          echo "matrix=$(jq --arg platforms "$PLATFORMS" \
+            '{include: [.[] | select($platforms == "all" or .goos == "linux")]}' \
+            .github/release-targets.json)" >> "$GITHUB_OUTPUT"
+
+  assets:
+    needs: targets
+    name: eget-rs ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # upload assets to the release
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Read the version from the release tag
+        id: version
+        shell: bash
+        run: |
+          tag="$RELEASE_TAG"
+          version="${tag#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::release tag '$tag' is not vX.Y.Z or vX.Y.Z-<pre>"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install musl tools
+        if: matrix.goos == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Set the crate version to the released version
+        shell: bash
+        run: scripts/set-version.sh "${{ steps.version.outputs.version }}"
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package
+        id: package
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          bin_dir="target/${{ matrix.target }}/release"
+          name="eget-rs-${{ steps.version.outputs.version }}-${GOOS}_${GOARCH}"
+          mkdir dist
+          if [[ "$GOOS" == windows ]]; then
+            archive="$name.zip"
+            powershell -NoProfile -Command \
+              "Compress-Archive -Path '$bin_dir/eget-rs.exe' -DestinationPath 'dist/$archive'"
+          else
+            archive="$name.tar.gz"
+            tar -C "$bin_dir" -czf "dist/$archive" eget-rs
+          fi
+          # Every checksum file uses the `sha256sum` format: `<hash>  <file>`.
+          if [[ "$GOOS" == windows ]]; then
+            # Git Bash on Windows ships neither sha256sum nor shasum.
+            sum=$(powershell -NoProfile -Command \
+              "(Get-FileHash -Algorithm SHA256 'dist/$archive').Hash.ToLower()")
+            echo "$sum  $archive" > "dist/$archive.sha256"
+          else
+            (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+          fi
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to the release
+        shell: bash
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            "dist/${{ steps.package.outputs.archive }}" \
+            "dist/${{ steps.package.outputs.archive }}.sha256" \
+            --clobber
