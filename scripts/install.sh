@@ -26,7 +26,7 @@ fail() {
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$os" in
   linux) ;;
-  darwin) ;;
+  darwin) fail "no macOS archive is published; build it with: cargo build --release" ;;
   *) fail "unsupported operating system: $os" ;;
 esac
 

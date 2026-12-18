@@ -14,3 +14,4 @@ This directory contains specifications of features and improvements implemented 
 | 2026-12-13 | `--download-all`: install every package in the config file | [20261213_2300-download_all.md](./20261213_2300-download_all.md) |
 | 2026-12-14 | TUI shortcuts and user flow | [20261214_0907-tui_shortcuts_and_user_flow.md](./20261214_0907-tui_shortcuts_and_user_flow.md) |
 | 2026-12-14 | Pre-release of `main` | [20261214_0934-dev_release.md](./20261214_0934-dev_release.md) |
+| 2026-12-18 | Release pipeline fixes, no macOS archives, next minor after a release | [20261218_1030-release_pipeline_fixes.md](./20261218_1030-release_pipeline_fixes.md) |

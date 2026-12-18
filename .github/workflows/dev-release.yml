@@ -8,8 +8,9 @@ name: Dev release
 #      number of this run, `v0.2.1-dev.12` for run 12 of a `main` at
 #      `0.2.1-dev`, and opens it as a draft.
 #   2. `assets` builds the two Linux archives and uploads them to the draft.
-#      macOS and Windows archives are built for final releases only, because
-#      their runners are often unavailable (#22).
+#      The Windows archive is built for final releases only, because its
+#      runner is often unavailable (#22). No macOS archive is built at all,
+#      for the same reason.
 #   3. `publish` makes the draft the pre-release, then deletes the
 #      pre-release of the previous run, with its tag.
 #

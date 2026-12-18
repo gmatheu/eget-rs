@@ -8,7 +8,9 @@ name: Release assets
 # verifies against automatically.
 #
 # `platforms` selects which platforms are built: `all`, or `linux` for the two
-# Linux archives only.
+# Linux archives only. The targets are listed in `.github/release-targets.json`.
+# There is no macOS target: GitHub assigned no runner to the macOS amd64 job
+# and cancelled it after 15 minutes in every run (#22).
 #
 # The tag must be `vX.Y.Z` or `vX.Y.Z-<pre>`. The release may be a draft.
 on:

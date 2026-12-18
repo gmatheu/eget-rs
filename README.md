@@ -50,7 +50,7 @@ eget-rs --tui
 
 ## Install
 
-Install the latest release with one command on Linux or macOS:
+Install the latest release with one command on Linux:
 
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/gmatheu/eget-rs/main/scripts/install.sh)"
@@ -67,8 +67,6 @@ Or download an archive from a [GitHub release](https://github.com/gmatheu/eget-r
 |---|---|
 | `eget-rs-<version>-linux_amd64.tar.gz` | Linux x86-64 (static) |
 | `eget-rs-<version>-linux_arm64.tar.gz` | Linux arm64 (static) |
-| `eget-rs-<version>-darwin_amd64.tar.gz` | macOS Intel |
-| `eget-rs-<version>-darwin_arm64.tar.gz` | macOS Apple Silicon |
 | `eget-rs-<version>-windows_amd64.zip` | Windows x86-64 |
 
 Each archive has a sibling `.sha256` asset, which `eget-rs` uses to verify the
@@ -83,8 +81,9 @@ replaced on every push to `main`. Its tag is `v<version>-dev.<run>`, such as
 EGET_RS_TAG=v0.2.1-dev.12 sh -c "$(curl -fsSL https://raw.githubusercontent.com/gmatheu/eget-rs/main/scripts/install.sh)"
 ```
 
-The pre-release holds the two Linux archives only. The macOS and Windows
-archives are built for final releases, see
+The pre-release holds the two Linux archives only; the Windows archive is
+built for final releases. No macOS archive is published: GitHub assigned no
+runner to the macOS build and cancelled it in every run, see
 [#22](https://github.com/gmatheu/eget-rs/issues/22).
 
 Or build from source with a stable Rust toolchain:
