@@ -68,7 +68,10 @@ still prints `X.Y.Z-dev`, because `X.Y.Z` has not been released yet.
 
 - `v0.3.0` keeps the macOS arm64 archive that an earlier run uploaded. No
   later release has one.
-- A release published from a commit older than this change keeps failing on
-  its macOS amd64 job when rerun, because the `release` event reads the
-  workflow files from the tag. `gh workflow run release.yml -f tag=<tag>`
-  reads them from `main` and builds the release without macOS.
+- A rerun of a release published from a commit older than this change builds
+  the targets of that commit, because the `release` event reads the workflow
+  files from the tag. A release started by hand,
+  `gh workflow run release.yml -f tag=<tag>`, builds the targets of `main`:
+  the `targets` job checks out `.github/release-targets.json` from the default
+  branch, not from the built commit. Run 50326861111 was started before that
+  and built the two macOS archives of `v0.3.0` anyway.

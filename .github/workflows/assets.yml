@@ -43,9 +43,11 @@ jobs:
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
+      # The targets are read from the default branch, not from the built
+      # commit: a release started by hand for an old tag must build the
+      # targets that are built today.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
           sparse-checkout: .github/release-targets.json
 
       - name: Keep the targets of the requested platforms
