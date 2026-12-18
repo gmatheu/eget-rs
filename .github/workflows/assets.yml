@@ -56,7 +56,9 @@ jobs:
             echo "::error::platforms is '$PLATFORMS', not all or linux"
             exit 1
           fi
-          echo "matrix=$(jq --arg platforms "$PLATFORMS" \
+          # `-c`: `$GITHUB_OUTPUT` takes one `key=value` per line, so the JSON
+          # must not be pretty-printed.
+          echo "matrix=$(jq -c --arg platforms "$PLATFORMS" \
             '{include: [.[] | select($platforms == "all" or .goos == "linux")]}' \
             .github/release-targets.json)" >> "$GITHUB_OUTPUT"
 
