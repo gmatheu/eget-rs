@@ -601,7 +601,7 @@ pub fn tui_remove() -> Vec<String> {
 
 /// The `--tui` action menu (install / upgrade / remove).
 pub fn tui_menu(client: &Client) {
-    let actions = ["install", "upgrade", "remove"];
+    let actions = ["[I]nstall", "[U]pgrade", "[R]emove"];
     let items: Vec<Item> = actions
         .iter()
         .map(|a| Item {
