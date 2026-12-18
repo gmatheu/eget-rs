@@ -98,6 +98,8 @@ jobs:
       contents: write # publish the draft, delete the previous pre-release
     env:
       GH_TOKEN: ${{ github.token }}
+      # This job has no checkout, so `gh` cannot read the repository from git.
+      GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - name: Publish
