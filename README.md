@@ -129,6 +129,14 @@ it prints the help.
 | `-k, --disable-ssl` | Skip SSL verification for downloads. |
 | `-v, --version` | Print the version. |
 
+### Terminal UI keys
+
+`--tui` opens a menu with three actions. One key runs an action at once: `i`
+installs, `u` checks for updates, `r` removes. `enter` runs the highlighted
+action instead. On every screen, typing filters the list, `space` toggles the
+row under the cursor, `enter` confirms, `esc` clears the search or quits when
+it is empty, and `ctrl+c` quits. The last lines of each screen list its keys.
+
 ## Environment
 
 | Variable | Effect |

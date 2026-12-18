@@ -49,6 +49,10 @@ pub struct PickerModel {
     pub cursor: usize,
     pub selected: HashSet<usize>,
     pub action_label: String,
+    /// The key that runs each item at once, in either letter case, in the
+    /// order of `items`. Empty when the screen has no such keys, so every
+    /// letter is typed into the query instead.
+    shortcuts: Vec<Option<char>>,
     done: bool,
 }
 
@@ -62,6 +66,7 @@ impl PickerModel {
             cursor: 0,
             selected: HashSet::new(),
             action_label: action_label.to_string(),
+            shortcuts: Vec::new(),
             done: false,
         }
     }
@@ -69,6 +74,19 @@ impl PickerModel {
     pub fn set_items(&mut self, items: Vec<Item>) {
         self.items = items;
         self.apply_filter();
+    }
+
+    /// Give each item a key that runs it at once, in either letter case.
+    /// `None` leaves an item without one.
+    pub fn set_shortcuts(&mut self, keys: Vec<Option<char>>) {
+        self.shortcuts = keys;
+    }
+
+    /// The index of the item that `c` runs, when `c` is a shortcut.
+    fn shortcut_target(&self, c: char) -> Option<usize> {
+        self.shortcuts
+            .iter()
+            .position(|k| k.is_some_and(|k| k.eq_ignore_ascii_case(&c)))
     }
 
     fn apply_filter(&mut self) {
@@ -167,6 +185,11 @@ impl PickerModel {
                 self.select_none();
                 Flow::Continue
             }
+            // A shortcut runs its item: the row under the cursor is what the
+            // menu runs, so move the cursor there and confirm.
+            KeyCode::Char(c) if !ctrl && !alt && self.shortcut_target(c).is_some() => {
+                self.run_shortcut(c)
+            }
             KeyCode::Enter => {
                 self.done = true;
                 Flow::Confirm
@@ -223,6 +246,33 @@ impl PickerModel {
         }
     }
 
+    /// Run the item of shortcut `c`: clear the query, so that its row is on
+    /// screen even when the query filtered it out, move the cursor to it and
+    /// confirm.
+    fn run_shortcut(&mut self, c: char) -> Flow {
+        let item = self.shortcut_target(c).unwrap();
+        self.query.clear();
+        self.apply_filter();
+        self.cursor = self.filtered.iter().position(|&i| i == item).unwrap_or(0);
+        self.selected.clear();
+        self.done = true;
+        Flow::Confirm
+    }
+
+    /// One line listing the shortcuts, or an empty string when there are none.
+    fn shortcuts_line(&self) -> String {
+        if self.shortcuts.iter().all(Option::is_none) {
+            return String::new();
+        }
+        let names: Vec<String> = self
+            .shortcuts
+            .iter()
+            .zip(&self.items)
+            .filter_map(|(k, it)| k.map(|k| format!("{}: {}", k.to_ascii_lowercase(), it.label)))
+            .collect();
+        names.join(" • ")
+    }
+
     pub fn view(&self) -> String {
         let mut s = format!("{}:\n\n", self.action_label);
         s.push_str(&format!("Search: {}\n", self.query));
@@ -239,6 +289,9 @@ impl PickerModel {
             ));
         }
         s.push('\n');
+        if !self.shortcuts_line().is_empty() {
+            s.push_str(&format!("{}\n", self.shortcuts_line()));
+        }
         s.push_str("↑/↓: navigate • pgup/pgdn: page • home/end: first/last • space: select • enter: confirm\n");
         s.push_str("ctrl+a: select all • ctrl+n: select none • ctrl+u: clear search • esc: clear search / quit • ctrl+c: quit\n");
         s
@@ -557,6 +610,7 @@ pub fn tui_menu(client: &Client) {
         })
         .collect();
     let mut model = PickerModel::new(items, "Choose an action");
+    model.set_shortcuts(vec![Some('i'), Some('u'), Some('r')]);
     let Some(mut chosen) = run_picker(&mut model) else {
         return;
     };
@@ -730,5 +784,65 @@ mod tests {
     fn ctrl_c_quits() {
         let mut m = new_model();
         assert_eq!(m.update(ctrl('c')), Flow::Quit);
+    }
+
+    fn menu_model() -> PickerModel {
+        let items = ["install", "upgrade", "remove"]
+            .iter()
+            .map(|s| Item {
+                key: s.to_string(),
+                label: s.to_string(),
+            })
+            .collect();
+        let mut m = PickerModel::new(items, "Choose an action");
+        m.set_shortcuts(vec![Some('i'), Some('u'), Some('r')]);
+        m
+    }
+
+    #[test]
+    fn shortcut_runs_its_action_in_either_case() {
+        for (pressed, action) in [('u', 1), ('R', 2), ('I', 0)] {
+            let mut m = menu_model();
+            assert_eq!(m.update(ch(pressed)), Flow::Confirm);
+            assert_eq!(m.cursor_index(), Some(action), "key {pressed}");
+            assert!(m.selected.is_empty(), "key {pressed} checks nothing");
+        }
+    }
+
+    #[test]
+    fn shortcut_works_through_a_query() {
+        let mut m = menu_model();
+        for c in "ins".chars() {
+            m.update(ch(c));
+        }
+        assert_eq!(m.filtered, vec![0]);
+        assert_eq!(m.update(ch('r')), Flow::Confirm);
+        assert_eq!(m.cursor_index(), Some(2));
+    }
+
+    #[test]
+    fn shortcut_keys_with_a_modifier_are_not_shortcuts() {
+        let mut m = menu_model();
+        m.update(ch('i'));
+        assert_eq!(m.update(ctrl('u')), Flow::Continue);
+        assert_eq!(m.update(alt('r')), Flow::Continue);
+        assert!(m.query.is_empty(), "ctrl+u cleared the query");
+    }
+
+    #[test]
+    fn shortcut_letters_are_typed_on_screens_without_shortcuts() {
+        let mut m = new_model();
+        for c in "ripgrep".chars() {
+            assert_eq!(m.update(ch(c)), Flow::Continue);
+        }
+        assert_eq!(m.query, "ripgrep");
+    }
+
+    #[test]
+    fn view_lists_the_shortcuts_of_the_menu_only() {
+        assert!(menu_model()
+            .view()
+            .contains("i: install • u: upgrade • r: remove"));
+        assert!(!new_model().view().contains("i: install"));
     }
 }
