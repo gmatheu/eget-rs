@@ -65,8 +65,12 @@ jobs:
           fi
           tag="v$version.${{ github.run_number }}"
           # A rerun of this run reuses the tag: drop what the earlier attempt left.
+          # GitHub creates the tag of a release when it is published, not when
+          # the draft is opened, so a draft left by an earlier attempt usually
+          # has no tag. `gh release delete --cleanup-tag` fails on a missing tag.
+          tag_exists() { gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$1" >/dev/null 2>&1; }
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release delete "$tag" --yes --cleanup-tag
+            gh release delete "$tag" --yes $(tag_exists "$tag" && echo --cleanup-tag)
           fi
           cat > notes.md <<EOF
           Pre-release built from [\`${SHA:0:7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$SHA) of \`main\` after CI passed.
@@ -110,6 +114,9 @@ jobs:
           # Delete every release this workflow made, except the one just
           # published, with its tag. Drafts are included: a run that failed
           # before publishing leaves one behind.
+          # A draft has no tag until it is published, and deleting a tag that
+          # does not exist fails.
+          tag_exists() { gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$1" >/dev/null 2>&1; }
           gh release list --limit 100 --json tagName,isDraft,isPrerelease \
             | jq --arg keep "$TAG" -r '
               .[]
@@ -119,5 +126,5 @@ jobs:
               | .tagName
             ' | while read -r stale; do
               echo "Deleting $stale"
-              gh release delete "$stale" --yes --cleanup-tag
+              gh release delete "$stale" --yes $(tag_exists "$stale" && echo --cleanup-tag)
             done
