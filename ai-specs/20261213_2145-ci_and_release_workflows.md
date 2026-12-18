@@ -27,7 +27,9 @@ them without a reason.
   covers a tag made on a commit whose `Cargo.toml` still says `<version>-dev`.
 - **The next development version is committed to `main` after the assets are
   uploaded.** `scripts/next-dev-version.sh` prints it:
-  - after a final release `X.Y.Z`, the next version is `X.Y.(Z+1)-dev`;
+  - after a final release `X.Y.Z`, the next version is `X.(Y+1).0-dev`
+    (changed from `X.Y.(Z+1)-dev` on 2026-12-18; see
+    [20261218_1030-release_pipeline_fixes.md](./20261218_1030-release_pipeline_fixes.md));
   - after a pre-release `X.Y.Z-<pre>`, the next version is `X.Y.Z-dev`, because
     `X.Y.Z` itself has not been released yet.
 - **The bump is idempotent and never moves `main` backwards.** The `bump` job
