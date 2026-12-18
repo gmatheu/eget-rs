@@ -1,6 +1,6 @@
 [package]
 name = "eget-rs"
-version = "0.2.1-dev"
+version = "0.4.0-dev"
 edition = "2021"
 license = "MIT"
 description = "Install prebuilt binaries from GitHub release assets"
